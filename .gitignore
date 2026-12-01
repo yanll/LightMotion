@@ -31,3 +31,11 @@ Thumbs.db
 .claude/
 .multica/
 .agent_context/
+
+# Python local environment and cache
+.venv/
+__pycache__/
+
+dist/
+build/
+ooutput/
