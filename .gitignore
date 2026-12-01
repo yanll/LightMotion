@@ -37,5 +37,5 @@ Thumbs.db
 __pycache__/
 
 dist/
-build/
 ooutput/
+apple/build/

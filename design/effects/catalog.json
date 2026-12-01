@@ -1,0 +1,14 @@
+[
+  {
+    "id": "breathing-ring",
+    "name": "呼吸光环",
+    "description": "一呼一吸之间，感受光的流动",
+    "shader": "BreathingRing"
+  },
+  {
+    "id": "aurora",
+    "name": "极光流带",
+    "description": "让极光，在指尖缓缓流淌",
+    "shader": "Aurora"
+  }
+]
