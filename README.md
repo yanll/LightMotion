@@ -25,13 +25,13 @@
 | macOS | macOS 13+，AppKit + Metal | `.app` 和 ZIP，ad-hoc 签名 | 系统输出采集需要 macOS 14.2+，默认关闭 |
 | Android | Android 8.0+ / API 26，Vulkan 1.0.3+ | Debug APK、开发密钥签名的 Release APK | Android 10+ 可通过屏幕共享授权分析系统播放音频 |
 | Windows | Windows on ARM，支持 D3D12 的 GPU | ARM64 应用 EXE 和按当前用户安装的 EXE | 尚未接入采集，播放基础动画 |
-| iOS | iOS 16+，UIKit + Metal | 真机 ARM64 `.xcarchive` ZIP，待开发签名 | 尚未接入采集，播放基础动画 |
+| iOS | iOS 16+，UIKit + Metal | Personal Team 开发签名 IPA（build 6） | iOS 27+ 通过系统屏幕共享授权分析播放音频；旧系统播放基础动画 |
 
 Android 使用 compileSdk / targetSdk 36。显示名为“光影动效”，工程名为 `LightMotion`。
 
-本次三端合包为 `dist/光影动效-Android-Windows-iOS-ARM64-2026-12-03.zip`，展开目录为 `dist/交付-2026-12-03/`。Android 与 Windows 安装产物已生成；iOS 缺少 Apple 开发签名及包含测试设备的描述文件，归档不能直接安装到 iPhone，尚未生成可安装 IPA。
+本次三端合包为 `dist/光影动效-Android-Windows-iOS-ARM64-2026-12-03.zip`，展开目录为 `dist/交付-2026-12-03/`。上述合包是较早的交付快照，iOS 部分为待签名归档。当前另行导出 `dist/ios/光影动效-iOS-arm64-development.ipa`，使用原 Personal Team 签名，包含测试 iPhone 11；此 IPA 未回填到旧合包。
 
-最近一轮原生构建、Android 包校验、Windows 架构与图标校验、iOS 归档检查已通过。真实系统音频采集、权限流程、当前动态画面和真机帧时间仍待验证；编译通过不代表真机验收完成，旧效果的 GPU 验证也不能替代当前版本。具体范围见[交付记录](docs/RELEASE.md)。
+最新四端已同步统一基础直径和双倍顺时针转速并重建，安装包内着色器与共享源码一致；iPhone 已安装 build 6。最近一轮原生构建、Android 包校验、Windows 架构与图标校验、iOS 归档检查已通过。真实系统音频采集、权限流程、当前动态画面和真机帧时间仍待验证；编译通过不代表真机验收完成，旧效果的 GPU 验证也不能替代当前版本。具体范围见[交付记录](docs/RELEASE.md)。
 
 ## 使用
 
@@ -121,7 +121,7 @@ ditto -c -k --keepParent apple/build/Luma-iOS-unsigned.xcarchive \
 TEAM_ID='你的 Team ID' bash apple/scripts/export-ios-device.sh
 ```
 
-成功时输出 `dist/ios/光影动效-iOS-arm64-development.ipa`。待签名归档保留应用和调试符号，不能作为可安装 IPA 使用。
+成功时输出 `dist/ios/光影动效-iOS-arm64-development.ipa`。当前已用原 Personal Team 完成签名，修复 Scene 生命周期导致的启动退出。安装后在左下角设置中打开“随系统音频动态变化”，允许系统屏幕共享，播放音乐后返回应用；灵敏度为 0.5–2.5，面板显示三频电平。未保存或上传音视频，不采麦克风。受保护内容可能不给出有效音频。待签名归档不能作为可安装 IPA 使用。
 
 ### 批量构建与交付
 
@@ -165,7 +165,7 @@ Windows 交叉构建会自动重打包图标并嵌入应用 EXE 与安装程序�
 
 先在[特效需求](design/effects/特效需求.md)和[信号说明](design/effects/信号采集说明.md)记录要求，再创建独立 `.shader` 并在 `design/effects/catalog.json` 注册稳定 ID、名称和 shader 名。运行 `python3 scripts/generate-shaders.py` 生成各平台资源，使用 `--check` 检查同步。不要手改生成文件。
 
-新增效果不需要修改平台渲染器；Apple 与 Android 共用信号快照语义，并由各自平台实现采集。macOS 和 Android 已接入实际采集；Windows 与 iOS 的入口仍传零音频参数。真机需验证加载、切换、暂停、光强、缩放、前后台，以及音频强弱变化。
+新增效果不需要修改平台渲染器；Apple 与 Android 共用信号快照语义，并由各自平台实现采集。macOS、Android 与 iOS 27+ 已接入实际采集；iOS 由系统屏幕共享选择器授权，使用公共 FFT 分析器。Windows 的入口仍传零音频参数。真机需验证加载、切换、暂停、光强、缩放、前后台，以及音频强弱变化。
 
 ```bash
 bash scripts/test-audio.sh

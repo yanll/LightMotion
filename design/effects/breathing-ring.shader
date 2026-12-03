@@ -19,9 +19,9 @@ float3 renderEffect(float2 pixel, float2 size, float time, float intensity, floa
         band=clamp(band,0.0,1.35)/1.35;
 
         float phaseOffset=f*2.0943951;
-        float rotationSpeed=0.022;
-        if(i==1) rotationSpeed=0.032;
-        else if(i==2) rotationSpeed=0.016;
+        float rotationSpeed=0.044;
+        if(i==1) rotationSpeed=0.064;
+        else if(i==2) rotationSpeed=0.032;
         float ringAngle=a+t*rotationSpeed;
         // Integer angular harmonics meet exactly at the seam, so the contour stays closed at every audio level.
         float idleWave=(0.0042+0.0007*sin(t*1.25+phaseOffset))*sin(ringAngle*3.0+phaseOffset)
@@ -32,7 +32,8 @@ float3 renderEffect(float2 pixel, float2 size, float time, float intensity, floa
         float musicWave=drive*(0.020*sin(ringAngle*3.0+t*waveSpeed+phaseOffset+0.5)
                               +0.010*sin(ringAngle*7.0-t*waveSpeed*0.72+phaseOffset*1.7)
                               +0.005*sin(ringAngle*11.0+t*waveSpeed*0.46-phaseOffset*0.6));
-        float ringRadius=0.244+(f-1.0)*0.010+drive*0.008;
+        // Equal base radii let phase-shifted waves cross instead of forming nested rings.
+        float ringRadius=0.244+drive*0.008;
         float d=abs(r-ringRadius-idleWave-musicWave);
 
         // Keep all three rings equally luminous while retaining the flowing rainbow palette.

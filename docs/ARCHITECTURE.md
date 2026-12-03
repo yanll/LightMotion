@@ -20,8 +20,11 @@
 | `apple/Shared/Effects/EffectPipelineStore.swift` | 管线编译队列与缓存 |
 | `apple/Shared/Audio/AudioFeatures.swift` | 共享特征快照与 Apple 采集后端接口 |
 | `apple/macOS/UI/EffectsWindowController.swift` | 设置面板、播放、光强、音频开关、灵敏度与频谱 |
-| `apple/macOS/Audio/` | 采集会话、Core Audio Tap、PCM 缓冲和频谱分析 |
-| `apple/iOS/UI/EffectsViewController.swift` | UIKit 设置面板、效果选择、播放与光强 |
+| `apple/Shared/Audio/PCMBuffer.swift` / `SpectrumAnalyzer.swift` | Apple 共用 PCM 缓冲、声道选择与 FFT 分析 |
+| `apple/macOS/Audio/` | 采集会话和 Core Audio Tap |
+| `apple/iOS/App.swift` | AppDelegate 配置 SceneDelegate，窗口由 UIWindowScene 创建 |
+| `apple/iOS/Audio/IOSSystemAudioCapture.swift` | iOS 27+ 系统共享选择器、音频流与特征发布 |
+| `apple/iOS/UI/EffectsViewController.swift` | UIKit 设置面板、效果选择、播放、光强、系统音频开关、灵敏度与三频指示 |
 | `apple/Resources/Effects/*.metal` | 生成的 Metal 源码资源，运行时编译 |
 | `android/app/src/main/java/.../rendering/` | Choreographer 调度、状态、渲染线程和 JNI 调用 |
 | `android/app/src/main/java/.../audio/AudioSignalSource.kt` | Android 特征快照及平台采集接口 |
@@ -54,13 +57,13 @@ float3 renderEffect(float2 pixel, float2 size, float time,
 
 | 后端 | CPU 基础参数 | 音频输入 |
 | --- | --- | --- |
-| Apple Metal | 48 字节：resolution / time / intensity 共 16 字节，audio / motion 各 16 字节 | 32 个 Float 的频谱另绑 fragment buffer(1)；实际采集仅在 macOS 实现 |
+| Apple Metal | 48 字节：resolution / time / intensity 共 16 字节，audio / motion 各 16 字节 | 32 个 Float 的频谱另绑 fragment buffer(1)；macOS Core Audio Tap 与 iOS 27+ ScreenCaptureKit 采集 |
 | Android Vulkan | 48 字节 push constants：resolution / time / intensity / audio / motion | Activity 从平台采集接口接收分析结果，经 JNI 逐帧传给 shader |
 | Windows D3D12 | 16 字节基础参数：resolution / time / intensity | 生成入口传零 audio / motion |
 
-生成器为 Metal / HLSL 定义 `FX_PIXEL_Y_DOWN=1`，GLSL 为 0。生命光环据此统一角度方向，使用 `ringAngle = a + time × rotationSpeed`。三环角速度为 0.022、0.032、0.016 弧度/秒，以播放时间独立驱动；音频不修改这三个值。
+生成器为 Metal / HLSL 定义 `FX_PIXEL_Y_DOWN=1`，GLSL 为 0。生命光环据此统一角度方向，使用 `ringAngle = a + time × rotationSpeed`。三环角速度为 0.044、0.064、0.032 弧度/秒，以播放时间独立驱动；音频不修改这三个值。
 
-生命光环的角向形变使用 3、7、11 阶整数谐波，圆周接缝在公式上连续。低、中、高频影响各自环的波形和半径，不影响单环亮度；同一缓慢呼吸因子作用于全部三环。极光流带还使用整体能量、鼓点和音乐累计时间。
+生命光环的三环基础半径统一为短边的 0.244，不按环序号错开半径；不同相位的 3、7、11 阶整数谐波形成交织，圆周接缝在公式上连续。低、中、高频影响各自环的波形和半径，不影响单环亮度；同一缓慢呼吸因子作用于全部三环。极光流带还使用整体能量、鼓点和音乐累计时间。
 
 每个生成着色器单独编译，公共函数以 `fx` 为前缀，效果间不共享可变全局状态。纯黑背景是视觉目标；极光流带当前仍在着色器中加入深色底光。
 
@@ -94,6 +97,12 @@ IO 回调只尝试非阻塞锁并写入有界 Float32 PCM 缓冲，无法取得�
 
 `motion.y` 通过积分整体能量、低频和鼓点计算；极光流带读取它，生命光环不读取。关闭音频清零能量、鼓点和频谱，但保留累计时间。暂停保留视觉音频状态，采集和面板频谱可继续更新。具体参数与公式以[信号说明](../design/effects/信号采集说明.md)为准。
 
+## iOS 音频链路
+
+iOS 27+ 的 `IOSSystemAudioCapture` 实现 `AudioSignalCapture`，由 `SCContentSharingPicker.present()` 请求系统授权。取得过滤器后创建 `SCStream`，仅注册 `.audio` 输出，配置 48 kHz、双声道并排除本应用声音；不注册画面或麦克风输出，不保存文件。无需广播扩展或 App Groups。iOS 16–26 保留基础动画，设置中明确标注音频所需系统版本。
+
+音频回调在独立串行队列解析 CMSampleBuffer 的 Float32 缓冲，复用共享 PCMBuffer 和 SpectrumAnalyzer；至少 512 个新采样后分析最新 2048 点。通知合并，主线程最多处理一个待投递快照；会话 token 隔离已停止采集的迟到回调。授权取消、开关关闭、系统结束共享或采集失败时，清零特征并释放 SCStream 与选择器观察。切到播放器时暂停渲染，返回前台后接收新特征；渲染器对超过 250 ms 的旧特征回落。受系统策略保护的音频不保证可采集，真实播放器行为需真机验收。
+
 ## 图标与构建产物
 
 应用图标是静态资源，与 GPU 三环效果分开生成。1024 px 完整图用于 Apple 和 Android 传统启动器图标，透明前景用于 Android 自适应图标。macOS 打包 ICNS；Windows 图标打包脚本从 Apple iconset 取五档 PNG，生成 ICO / RES，资源组 ID 为 101。
@@ -102,7 +111,7 @@ Windows 交叉构建将 RES 同时链接到应用和安装程序；窗口读取�
 
 Android 输出优化后的 SPIR-V，禁用 AGP 的重复 shader 编译，防止替换已优化资源。Windows 在 EXE 中内嵌 HLSL，运行时编译为 D3D12 管线。Apple 分发独立 Metal 文本资源，由管线存储编译。
 
-iOS 待签名归档包含真机应用与调试符号；缺少签名不能导出可安装 IPA。交付脚本的 `all` 模式只覆盖 macOS、Android、Windows，本次三端合包另行包含 iOS 待签名归档。
+iOS 已使用原 Personal Team 导出可安装的开发 IPA；签名描述文件包含当前测试 iPhone 11。旧的待签名归档包含应用与调试符号，本身不能安装。交付脚本的 `all` 模式只覆盖 macOS、Android、Windows，本次三端合包另行包含 iOS 待签名归档。
 
 ## 修改与验证
 
