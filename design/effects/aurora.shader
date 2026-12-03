@@ -1,5 +1,5 @@
 // Six separate ribbons create a broad, flowing aurora curtain.
-float3 renderEffect(float2 pixel, float2 size, float time, float intensity, float4 audio, float4 motion, float outerRing) {
+float3 renderEffect(float2 pixel, float2 size, float time, float intensity, float4 audio, float4 motion) {
     float m=min(size.x,size.y);
     float2 p=(pixel-size*0.5)/m;
     time+=motion.y*0.48;

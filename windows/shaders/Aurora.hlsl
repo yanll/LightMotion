@@ -1,3 +1,4 @@
+#define FX_PIXEL_Y_DOWN 1
 cbuffer Params : register(b0) { float2 resolution; float time; float intensity; };
 struct VertexOut { float4 position : SV_POSITION; };
 VertexOut VSMain(uint id : SV_VertexID) {
@@ -20,7 +21,7 @@ float3 fxShockwave(float r, float origin, float beat, float3 color) {
 }
 
 // Six separate ribbons create a broad, flowing aurora curtain.
-float3 renderEffect(float2 pixel, float2 size, float time, float intensity, float4 audio, float4 motion, float outerRing) {
+float3 renderEffect(float2 pixel, float2 size, float time, float intensity, float4 audio, float4 motion) {
     float m=min(size.x,size.y);
     float2 p=(pixel-size*0.5)/m;
     time+=motion.y*0.48;
@@ -52,4 +53,4 @@ float3 renderEffect(float2 pixel, float2 size, float time, float intensity, floa
     return fxFinish(light);
 }
 
-float4 PSMain(VertexOut v) : SV_TARGET { return float4(renderEffect(v.position.xy,resolution,time,intensity,float4(0.0,0.0,0.0,0.0),float4(0.0,0.0,0.0,0.0),1.0),1); }
+float4 PSMain(VertexOut v) : SV_TARGET { return float4(renderEffect(v.position.xy,resolution,time,intensity,float4(0.0,0.0,0.0,0.0),float4(0.0,0.0,0.0,0.0)),1); }

@@ -4,7 +4,8 @@ import os,sys,subprocess
 r=Path(__file__).resolve().parents[2]
 zig=os.environ.get('ZIG','zig')
 out=r/'dist/windows';out.mkdir(parents=True,exist_ok=True)
-flags=[zig,'c++','-target','aarch64-windows-gnu','-std=c++17','-O2','-municode','-Wl,--subsystem,windows','-Wno-macro-redefined','-s']
+subprocess.run([sys.executable,str(r/'scripts/package-windows-icon.py')],check=True)
+flags=[zig,'c++','-target','aarch64-windows-gnu','-std=c++17','-O2','-municode','-Wl,--subsystem,windows','-Wno-macro-redefined','-s',str(r/'windows/resources/AppIcon.res')]
 subprocess.run(flags+[str(r/'windows/src/main.cpp'),str(r/'windows/src/rendering/D3D12Renderer.cpp'),'-o',str(out/'光影动效-Windows-arm64.exe'),'-ld3d12','-ldxgi','-ld3dcompiler_47','-luser32','-lgdi32','-lcomctl32','-lole32','-luuid'],check=True)
 payload=(out/'光影动效-Windows-arm64.exe').read_bytes()
 header=r/'windows/src/payload.generated.h'

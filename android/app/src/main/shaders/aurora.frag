@@ -1,4 +1,5 @@
 #version 450
+#define FX_PIXEL_Y_DOWN 0
 layout(push_constant) uniform Params { vec2 resolution; float time; float intensity; } u;
 layout(location=0) out vec4 outColor;
 float fxHash(vec2 p) {
@@ -17,7 +18,7 @@ vec3 fxShockwave(float r, float origin, float beat, vec3 color) {
 }
 
 // Six separate ribbons create a broad, flowing aurora curtain.
-vec3 renderEffect(vec2 pixel, vec2 size, float time, float intensity, vec4 audio, vec4 motion, float outerRing) {
+vec3 renderEffect(vec2 pixel, vec2 size, float time, float intensity, vec4 audio, vec4 motion) {
     float m=min(size.x,size.y);
     vec2 p=(pixel-size*0.5)/m;
     time+=motion.y*0.48;
@@ -49,4 +50,4 @@ vec3 renderEffect(vec2 pixel, vec2 size, float time, float intensity, vec4 audio
     return fxFinish(light);
 }
 
-void main() { outColor=vec4(renderEffect(gl_FragCoord.xy,u.resolution,u.time,u.intensity,vec4(0.0),vec4(0.0),1.0),1); }
+void main() { outColor=vec4(renderEffect(gl_FragCoord.xy,u.resolution,u.time,u.intensity,vec4(0.0),vec4(0.0)),1); }

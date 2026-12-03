@@ -1,8 +1,8 @@
 [
   {
     "id": "breathing-ring",
-    "name": "呼吸光环",
-    "description": "一呼一吸之间，感受光的流动",
+    "name": "生命光环",
+    "description": "三色光环随音乐频谱轻盈起伏",
     "shader": "BreathingRing"
   },
   {

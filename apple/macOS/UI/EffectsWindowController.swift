@@ -3,12 +3,18 @@ import MetalKit
 
 final class EffectsWindowController: NSWindowController, NSWindowDelegate {
     private var renderer: EffectRenderer!
-    private var metalView: SwipeableMTKView!
-    private var selectedEffectIndex = 0
+    private var metalView: MTKView!
     private var active = true
+    private var userPaused = false
     private let audio = AudioReactiveController()
-    private var audioControls: AudioControlsView!
-    private var spectrumMeter: SpectrumMeterView!
+    private let settingsButton = NSButton(title: "", target: nil, action: nil)
+    private let settingsPanel = NSView()
+    private let effectPicker = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let pauseButton = NSButton(title: "暂停", target: nil, action: nil)
+    private let intensitySlider = NSSlider(value: 1.8, minValue: 0.3, maxValue: 1.8, target: nil, action: nil)
+    private let audioButton = NSButton(title: "启用音乐律动", target: nil, action: nil)
+    private let sensitivitySlider = NSSlider(value: 1.5, minValue: 0.5, maxValue: 2.5, target: nil, action: nil)
+    private let spectrumMeter = SpectrumMeterView(frame: .zero)
 
     init(initialEffect: EffectDefinition = EffectDefinition.all[0]) throws {
         let window = NSWindow(contentRect: NSRect(x:0,y:0,width:1100,height:820),styleMask:[.titled,.closable,.miniaturizable,.resizable,.fullSizeContentView],backing:.buffered,defer:false)
@@ -17,11 +23,14 @@ final class EffectsWindowController: NSWindowController, NSWindowDelegate {
         window.title = "光影动效"
         window.titlebarAppearsTransparent = true; window.titleVisibility = .hidden
         window.appearance = NSAppearance(named:.darkAqua)
-        window.minSize = NSSize(width:640,height:780)
-        window.backgroundColor = NSColor(calibratedRed:0.02,green:0.03,blue:0.06,alpha:1)
-        let content = NSView(); window.contentView = content
-        metalView = SwipeableMTKView(frame: content.bounds)
-        metalView.autoresizingMask = [.width,.height]; content.addSubview(metalView)
+        window.minSize = NSSize(width:640,height:480)
+        window.backgroundColor = .black
+
+        let content = NSView(); content.wantsLayer = true; content.layer?.backgroundColor = NSColor.black.cgColor
+        window.contentView = content
+        metalView = MTKView(frame: content.bounds)
+        metalView.autoresizingMask = [.width,.height]
+        content.addSubview(metalView)
         var initial = initialEffect
         if let index = CommandLine.arguments.firstIndex(of:"--effect"), CommandLine.arguments.count > index+1,
            let requested = EffectDefinition.all.first(where: { $0.id == CommandLine.arguments[index+1] }) {
@@ -29,42 +38,84 @@ final class EffectsWindowController: NSWindowController, NSWindowDelegate {
         }
         renderer = try EffectRenderer(view: metalView, effect: initial)
         renderer.intensity = 1.8
-        selectedEffectIndex = EffectDefinition.all.firstIndex(of: initial) ?? 0
-        metalView.onHorizontalSwipe = { [weak self] deltaX in
-            guard abs(deltaX) > 0.15 else { return }
-            self?.stepEffect(deltaX < 0 ? 1 : -1)
-        }
-        audioControls = AudioControlsView(frame: .zero)
-        content.addSubview(audioControls)
-        spectrumMeter = SpectrumMeterView(frame: .zero)
-        spectrumMeter.translatesAutoresizingMaskIntoConstraints = false
-        content.addSubview(spectrumMeter)
-        audioControls.onToggle = { [weak self] in self?.audio.toggle() }
-        audioControls.onSensitivity = { [weak self] in self?.renderer.audioSensitivity = $0 }
-        audioControls.onOuterRingToggle = { [weak self] enabled in
-            self?.renderer.outerRingEnabled = enabled
-            self?.metalView.draw()
-        }
-        audio.onState = { [weak self] enabled, _ in
+
+        configureSettings(in: content)
+        audio.onState = { [weak self] enabled, message in
             guard let self = self else { return }
             self.renderer.audioEnabled = enabled
-            self.audioControls.setState(enabled: enabled)
+            self.audioButton.title = enabled ? "关闭音乐律动" : message
             if !enabled { self.spectrumMeter.values = Array(repeating: 0, count: 32) }
         }
         audio.onFeatures = { [weak self] features in
             self?.renderer.audioFeatures = features
             self?.spectrumMeter.values = features.spectrum
         }
-        NSLayoutConstraint.activate([
-            audioControls.leadingAnchor.constraint(equalTo:content.leadingAnchor,constant:24),audioControls.bottomAnchor.constraint(equalTo:content.bottomAnchor,constant:-24),
-            audioControls.widthAnchor.constraint(equalToConstant:34),audioControls.heightAnchor.constraint(equalToConstant:176),
-            spectrumMeter.centerXAnchor.constraint(equalTo:content.centerXAnchor),spectrumMeter.bottomAnchor.constraint(equalTo:content.bottomAnchor,constant:-27),
-            spectrumMeter.widthAnchor.constraint(equalToConstant:120),spectrumMeter.heightAnchor.constraint(equalToConstant:24)
-        ])
         updateState()
         window.center()
     }
     required init?(coder: NSCoder) { fatalError("Use init()") }
+
+    private func configureSettings(in content: NSView) {
+        settingsButton.image = NSImage(systemSymbolName: "gearshape", accessibilityDescription: "设置")
+        settingsButton.bezelStyle = .regularSquare
+        settingsButton.imagePosition = .imageOnly
+        settingsButton.target = self; settingsButton.action = #selector(toggleSettings)
+        settingsButton.setAccessibilityLabel("设置")
+        settingsButton.translatesAutoresizingMaskIntoConstraints = false
+        content.addSubview(settingsButton)
+
+        settingsPanel.wantsLayer = true
+        settingsPanel.layer?.backgroundColor = NSColor(white: 0.06, alpha: 0.5).cgColor
+        settingsPanel.layer?.cornerRadius = 14
+        settingsPanel.layer?.borderWidth = 1
+        settingsPanel.layer?.borderColor = NSColor(white: 1, alpha: 0.18).cgColor
+        settingsPanel.translatesAutoresizingMaskIntoConstraints = false
+        settingsPanel.isHidden = true
+        content.addSubview(settingsPanel)
+
+        let heading = NSTextField(labelWithString: "设置")
+        heading.font = .systemFont(ofSize: 14, weight: .semibold)
+        effectPicker.addItems(withTitles: EffectDefinition.all.map(\.name))
+        effectPicker.selectItem(at: EffectDefinition.all.firstIndex(of: renderer.effect) ?? 0)
+        effectPicker.target = self; effectPicker.action = #selector(effectChanged(_:))
+        pauseButton.target = self; pauseButton.action = #selector(togglePause)
+        intensitySlider.target = self; intensitySlider.action = #selector(intensityChanged(_:))
+        audioButton.target = self; audioButton.action = #selector(toggleAudio)
+        sensitivitySlider.target = self; sensitivitySlider.action = #selector(sensitivityChanged(_:))
+
+        let intensityRow = labeledRow("光强", intensitySlider)
+        let sensitivityRow = labeledRow("音乐灵敏度", sensitivitySlider)
+        let stack = NSStackView(views: [heading, effectPicker, pauseButton, intensityRow, audioButton, sensitivityRow, spectrumMeter])
+        stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = 8
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        settingsPanel.addSubview(stack)
+        NSLayoutConstraint.activate([
+            settingsButton.leadingAnchor.constraint(equalTo:content.leadingAnchor,constant:18),
+            settingsButton.bottomAnchor.constraint(equalTo:content.bottomAnchor,constant:-18),
+            settingsButton.widthAnchor.constraint(equalToConstant:36),settingsButton.heightAnchor.constraint(equalToConstant:36),
+            settingsPanel.leadingAnchor.constraint(equalTo:content.leadingAnchor,constant:16),
+            settingsPanel.bottomAnchor.constraint(equalTo:settingsButton.topAnchor,constant:-10),
+            settingsPanel.widthAnchor.constraint(equalToConstant:300),settingsPanel.heightAnchor.constraint(equalToConstant:254),
+            stack.leadingAnchor.constraint(equalTo:settingsPanel.leadingAnchor,constant:14),
+            stack.trailingAnchor.constraint(equalTo:settingsPanel.trailingAnchor,constant:-14),
+            stack.topAnchor.constraint(equalTo:settingsPanel.topAnchor,constant:12),
+            stack.bottomAnchor.constraint(lessThanOrEqualTo:settingsPanel.bottomAnchor,constant:-12),
+            effectPicker.widthAnchor.constraint(equalToConstant:270),
+            intensitySlider.widthAnchor.constraint(equalToConstant:190),
+            sensitivitySlider.widthAnchor.constraint(equalToConstant:190),
+            spectrumMeter.widthAnchor.constraint(equalToConstant:270),spectrumMeter.heightAnchor.constraint(equalToConstant:22)
+        ])
+        audioButton.title = "启用音乐律动"
+    }
+
+    private func labeledRow(_ title: String, _ control: NSView) -> NSView {
+        let label = NSTextField(labelWithString: title)
+        label.font = .systemFont(ofSize: 11)
+        label.widthAnchor.constraint(equalToConstant: 76).isActive = true
+        let row = NSStackView(views: [label, control])
+        row.orientation = .horizontal; row.alignment = .centerY; row.spacing = 4
+        return row
+    }
 
     func present() { showWindow(nil); window?.makeKeyAndOrderFront(nil); window?.makeFirstResponder(metalView); NSApp.activate(ignoringOtherApps: true) }
     func setActive(_ active: Bool) { self.active = active; updateState() }
@@ -76,31 +127,55 @@ final class EffectsWindowController: NSWindowController, NSWindowDelegate {
     }
     func snapshot(to url: URL) throws { try renderer.snapshot(to: url, time: 2.4) }
 
-    private func stepEffect(_ offset: Int) {
-        let effects = EffectDefinition.all
-        selectedEffectIndex = (selectedEffectIndex + offset + effects.count) % effects.count
-        let effect = effects[selectedEffectIndex]
+    @objc private func toggleSettings() { settingsPanel.isHidden.toggle() }
+    @objc private func togglePause() { userPaused.toggle(); updateState() }
+    @objc private func toggleAudio() { audio.toggle() }
+    @objc private func intensityChanged(_ sender: NSSlider) {
+        renderer.intensity = sender.floatValue
+        if userPaused && active { metalView.draw() }
+    }
+    @objc private func sensitivityChanged(_ sender: NSSlider) { renderer.audioSensitivity = sender.floatValue }
+    @objc private func effectChanged(_ sender: NSPopUpButton) {
+        let index = sender.indexOfSelectedItem
+        guard EffectDefinition.all.indices.contains(index) else { return }
+        let effect = EffectDefinition.all[index]
         renderer.select(effect) { [weak self] result in
             guard let self = self else { return }
             switch result {
             case .success: self.metalView.draw()
             case .failure(let error):
-                self.selectedEffectIndex = effects.firstIndex(of: self.renderer.effect) ?? 0
+                self.effectPicker.selectItem(at: EffectDefinition.all.firstIndex(of: self.renderer.effect) ?? 0)
                 if let window = self.window { NSAlert(error: error).beginSheetModal(for: window) }
             }
         }
     }
     private func updateState() {
         guard renderer != nil else { return }
-        renderer.running = active
-        metalView.isPaused = !active
+        renderer.running = active && !userPaused
+        metalView.isPaused = !active || userPaused
+        pauseButton.title = userPaused ? "继续播放" : "暂停播放"
     }
 }
 
-private final class SwipeableMTKView: MTKView {
-    var onHorizontalSwipe: ((CGFloat) -> Void)?
-    override var acceptsFirstResponder: Bool { true }
-    override func swipe(with event: NSEvent) {
-        onHorizontalSwipe?(event.deltaX)
+/// Compact live spectrum indicator shown inside the settings panel.
+private final class SpectrumMeterView: NSView {
+    var values = [Float](repeating: 0, count: 32) { didSet { needsDisplay = true } }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        setAccessibilityElement(true)
+        setAccessibilityLabel("实时系统音频频谱")
+    }
+
+    required init?(coder: NSCoder) { fatalError("Use init(frame:)") }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let width = bounds.width / 32
+        for index in 0..<32 {
+            let value = CGFloat(values[index])
+            let height = max(2, value * bounds.height)
+            NSColor(calibratedHue: 0.48 + CGFloat(index) / 100, saturation: 0.64, brightness: 0.94, alpha: 0.35 + value * 0.65).setFill()
+            NSBezierPath(roundedRect: NSRect(x: CGFloat(index) * width, y: (bounds.height - height) / 2, width: max(1, width - 1.2), height: height), xRadius: 0.8, yRadius: 0.8).fill()
+        }
     }
 }

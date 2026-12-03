@@ -23,16 +23,18 @@ def emit(path, content):
 def quoted(value):
     return json.dumps(value, ensure_ascii=False)
 
-metal_header = '''#include <metal_stdlib>
+metal_header = '''#define FX_PIXEL_Y_DOWN 1
+#include <metal_stdlib>
 using namespace metal;
-struct Uniforms { float2 resolution; float time; float intensity; float4 audio; float4 motion; float outerRing; };
+struct Uniforms { float2 resolution; float time; float intensity; float4 audio; float4 motion; };
 struct VertexOut { float4 position [[position]]; };
 vertex VertexOut effectVertex(uint id [[vertex_id]]) {
  float2 positions[3]={float2(-1,-1),float2(3,-1),float2(-1,3)};
  VertexOut o; o.position=float4(positions[id],0,1); return o;
 }
 '''
-hlsl_header = '''cbuffer Params : register(b0) { float2 resolution; float time; float intensity; };
+hlsl_header = '''#define FX_PIXEL_Y_DOWN 1
+cbuffer Params : register(b0) { float2 resolution; float time; float intensity; };
 struct VertexOut { float4 position : SV_POSITION; };
 VertexOut VSMain(uint id : SV_VertexID) {
  float2 p[3]={float2(-1,-1),float2(-1,3),float2(3,-1)};
@@ -50,18 +52,19 @@ fragment float4 effectFragment(VertexOut in [[stage_in]],constant Uniforms& u [[
  int lo=int(floor(index));
  float band=mix(spectrum[lo],spectrum[(lo+1)%32],fract(index));
  float4 motion=u.motion; motion.w=band;
- return float4(renderEffect(in.position.xy,u.resolution,u.time,u.intensity,u.audio,motion,u.outerRing),1);
+ return float4(renderEffect(in.position.xy,u.resolution,u.time,u.intensity,u.audio,motion),1);
 }
 ''')
     glsl = body.replace('atan2(', 'atan(').replace('float2', 'vec2').replace('float3', 'vec3').replace('float4', 'vec4')
     emit(f"android/app/src/main/shaders/{effect['id']}.frag", '''#version 450
+#define FX_PIXEL_Y_DOWN 0
 layout(push_constant) uniform Params { vec2 resolution; float time; float intensity; } u;
 layout(location=0) out vec4 outColor;
 ''' + glsl + '''
-void main() { outColor=vec4(renderEffect(gl_FragCoord.xy,u.resolution,u.time,u.intensity,vec4(0.0),vec4(0.0),1.0),1); }
+void main() { outColor=vec4(renderEffect(gl_FragCoord.xy,u.resolution,u.time,u.intensity,vec4(0.0),vec4(0.0)),1); }
 ''')
     hlsl = hlsl_header + body.replace('fract(', 'frac(') + '''
-float4 PSMain(VertexOut v) : SV_TARGET { return float4(renderEffect(v.position.xy,resolution,time,intensity,float4(0.0,0.0,0.0,0.0),float4(0.0,0.0,0.0,0.0),1.0),1); }
+float4 PSMain(VertexOut v) : SV_TARGET { return float4(renderEffect(v.position.xy,resolution,time,intensity,float4(0.0,0.0,0.0,0.0),float4(0.0,0.0,0.0,0.0)),1); }
 '''
     emit(f"windows/shaders/{effect['shader']}.hlsl", hlsl)
     hlsl_sources.append(hlsl)

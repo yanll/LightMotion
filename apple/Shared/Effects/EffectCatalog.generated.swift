@@ -7,7 +7,7 @@ struct EffectDefinition: Identifiable, Equatable {
     let description: String
     let shader: String
     static let all: [EffectDefinition] = [
-        EffectDefinition(id: "breathing-ring", name: "呼吸光环", description: "一呼一吸之间，感受光的流动", shader: "BreathingRing"),
+        EffectDefinition(id: "breathing-ring", name: "生命光环", description: "三色光环随音乐频谱轻盈起伏", shader: "BreathingRing"),
         EffectDefinition(id: "aurora", name: "极光流带", description: "让极光，在指尖缓缓流淌", shader: "Aurora"),
     ]
 }

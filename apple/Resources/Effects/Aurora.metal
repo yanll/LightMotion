@@ -1,6 +1,7 @@
+#define FX_PIXEL_Y_DOWN 1
 #include <metal_stdlib>
 using namespace metal;
-struct Uniforms { float2 resolution; float time; float intensity; float4 audio; float4 motion; float outerRing; };
+struct Uniforms { float2 resolution; float time; float intensity; float4 audio; float4 motion; };
 struct VertexOut { float4 position [[position]]; };
 vertex VertexOut effectVertex(uint id [[vertex_id]]) {
  float2 positions[3]={float2(-1,-1),float2(3,-1),float2(-1,3)};
@@ -22,7 +23,7 @@ float3 fxShockwave(float r, float origin, float beat, float3 color) {
 }
 
 // Six separate ribbons create a broad, flowing aurora curtain.
-float3 renderEffect(float2 pixel, float2 size, float time, float intensity, float4 audio, float4 motion, float outerRing) {
+float3 renderEffect(float2 pixel, float2 size, float time, float intensity, float4 audio, float4 motion) {
     float m=min(size.x,size.y);
     float2 p=(pixel-size*0.5)/m;
     time+=motion.y*0.48;
@@ -60,5 +61,5 @@ fragment float4 effectFragment(VertexOut in [[stage_in]],constant Uniforms& u [[
  int lo=int(floor(index));
  float band=mix(spectrum[lo],spectrum[(lo+1)%32],fract(index));
  float4 motion=u.motion; motion.w=band;
- return float4(renderEffect(in.position.xy,u.resolution,u.time,u.intensity,u.audio,motion,u.outerRing),1);
+ return float4(renderEffect(in.position.xy,u.resolution,u.time,u.intensity,u.audio,motion),1);
 }

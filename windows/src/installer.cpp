@@ -20,7 +20,7 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int){
   CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
   IShellLinkW* link=nullptr;
   if(SUCCEEDED(CoCreateInstance(CLSID_ShellLink,nullptr,CLSCTX_INPROC_SERVER,IID_IShellLinkW,reinterpret_cast<void**>(&link)))){
-   link->SetPath(exe.c_str());link->SetWorkingDirectory(folder.c_str());link->SetDescription(L"光影动效 · 实时呼吸光环");IPersistFile* file=nullptr;
+   link->SetPath(exe.c_str());link->SetWorkingDirectory(folder.c_str());link->SetDescription(L"光影动效 · 实时生命光环");IPersistFile* file=nullptr;
    if(SUCCEEDED(link->QueryInterface(IID_IPersistFile,reinterpret_cast<void**>(&file)))){file->Save(linkPath.c_str(),TRUE);file->Release();}link->Release();
   }
   CoUninitialize();

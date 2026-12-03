@@ -1,15 +1,13 @@
 # 光影动效 / LUMA
 
-macOS 0.3.0 / 其他平台 0.2.0 原生 GPU 光影实验应用，仅面向 ARM64。提供四种可切换的实时特效：
+macOS 0.3.0 / 其他平台 0.2.0 原生 GPU 光影实验应用，仅面向 ARM64。提供两种可切换的实时特效：
 
 | 特效 | 独立源码 | 画面 |
 | --- | --- | --- |
-| 呼吸光环 | `design/effects/breathing-ring.shader` | 4.8 秒呼吸周期、彩色光丝、高亮线芯、中心波形 |
+| 生命光环 | `design/effects/breathing-ring.shader` | 三条完整闭合的渐变彩色波环，等亮度、中心纯黑、线芯清晰 |
 | 极光流带 | `design/effects/aurora.shader` | 六层流动极光、细亮曲线、渐变光幕 |
-| 能量球 | `design/effects/energy-orb.shader` | 等离子球体、表面电流、带前后遮挡的轨道 |
-| 星轨漩涡 | `design/effects/star-vortex.shader` | 旋转螺旋光臂、明亮星核、分层星尘 |
 
-支持暂停/继续与光强调节。切换特效保留暂停和光强状态，重新开始该特效的时间。呼吸光环增强了亮度、细节和半径变化幅度（约 25%）。所有画面由 GPU 实时计算，无 WebView 或视频贴图。
+主页面以纯黑背景显示特效和左下角设置图标；特效选择、暂停、光强及平台支持的音乐律动选项位于半透明设置面板中。所有画面由 GPU 实时计算，无 WebView 或视频贴图。
 
 ## 平台与产物
 
@@ -26,16 +24,14 @@ macOS 0.3.0 增加系统音频驱动；原生构建、音频分析测试和离�
 
 Android / Windows 仍交付 0.2.0，尚未接入系统音频采集；本次共享着色器为这两个后端传入零音频参数，保留基础效果，已检查 GLSL 编译兼容性。iOS 真机代码编译通过，尚缺包含测试手机的开发描述文件。
 
-各平台尚未测量真机帧时间，目标刷新率不代表实测性能。`design/reference-frame.png` 是同源公式生成的呼吸光环 CPU 离线参考帧。
+各平台尚未测量真机帧时间，目标刷新率不代表实测性能。`design/reference-frame.png` 展示旧版呼吸光环的渐变轮廓和辉光风格；中心柱状图属于旧画面，不是当前效果的一部分。
 
 ## macOS 音乐律动
 
-打开新版应用，点击“启用音乐律动”，按 macOS 提示允许系统音频访问，再播放本机音乐或其他系统声音。权限被拒绝时可在“系统设置 → 隐私与安全性 → 屏幕与系统音频录制”检查应用授权，随后重新启用。界面显示实时 32 段频谱，灵敏度可调。没有声音时特效自然回到基础动画；暂停冻结画面，音频监测仍可继续。
+打开设置面板，启用“音乐律动”，按 macOS 提示允许系统音频访问，再播放本机音乐或其他系统声音。权限被拒绝时可在“系统设置 → 隐私与安全性 → 屏幕与系统音频录制”检查应用授权，随后重新启用。设置面板显示实时 32 段频谱，灵敏度可调。没有声音时特效自然回到基础动画；暂停冻结画面，音频监测仍可继续。
 
-- 呼吸光环：频谱光刺、低频扩张、鼓点冲击波和中心波形。
+- 生命光环：低、中、高频分别调节三条闭合环的波幅，三环亮度一致；静音时保持轻微波动和缓慢旋转。
 - 极光流带：低音放大流带起伏，中高频驱动亮线与行进光点。
-- 能量球：低频推动球体脉冲，鼓点触发外扩波，高频驱动电流与轨道光点。
-- 星轨漩涡：音乐能量推动旋转速度，低音推动缩放，高频点亮星尘与放射光束。
 
 该实现使用 Core Audio 私有全局 Tap，需要 macOS 14.2+；macOS 13 仍可运行基础动画。应用不改动默认输出设备，不静音播放器，不采集麦克风，不保存音轨，不上传音频。切换扬声器、耳机或输出设备时会重建 Tap 并重新读取采样率。受系统或播放器限制的音频源可能无法采集；实时频谱可用于判断实际是否收到声音。
 
@@ -45,7 +41,7 @@ Android / Windows 仍交付 0.2.0，尚未接入系统音频采集；本次共�
 
 新增全屏程序化特效：
 
-1. 新建 `design/effects/<id>.shader`，实现 `float3 renderEffect(float2 pixel, float2 size, float time, float intensity, float4 audio, float4 motion)`。
+1. 新建 `design/effects/<id>.shader`，实现共享着色器函数契约；Apple 可使用音频、律动和 32 段频谱输入，Android 与 Windows 当前传入静音值。
 2. 在 `design/effects/catalog.json` 注册稳定 ID、中文名、描述与唯一着色器名。
 3. 运行 `python3 scripts/generate-shaders.py`，生成 Metal / GLSL / HLSL 及各端目录。
 4. 构建各平台，检查新效果画面、切换、暂停及窗口尺寸变化。
@@ -105,6 +101,8 @@ TEAM_ID='你的 Team ID' ./apple/scripts/export-ios-device.sh
 
 成功后生成 `dist/ios/光影动效-iOS-arm64-development.ipa`。普通本地自测真机安装也需要开发签名及设备描述文件。只验证代码编译可执行 `./apple/scripts/build-ios.sh`，它不生成安装包。
 
+当前未配置 Apple 开发签名，已生成 `dist/ios/光影动效-iOS-arm64-待签名归档.zip`，包含真机 ARM64 的 `.xcarchive` 和调试符号，可在配置签名后通过 Xcode Organizer 导出。此归档不能直接安装到 iPhone。
+
 ## 交付归档
 
 各平台构建完成后：
@@ -121,4 +119,7 @@ python3 scripts/package-deliverables.py --platform macos --output-dir '/指定�
 ./scripts/test-audio.sh
 ```
 
-涵盖三种采样率的频段分离、32 段频谱、鼓点检测、持续音不重复触发、静音衰减、非法 PCM、反相立体声和 Metal 参数布局；随后尝试四个着色器的真实 GPU 编译与音频参数差异绘制。没有 GPU 访问时后半段明确返回 77（不可用），不计作 GPU 通过。
+涵盖三种采样率的频段分离、32 段频谱、鼓点检测、持续音不重复触发、静音衰减、非法 PCM、反相立体声和 Metal 参数布局；随后尝试目录中所有着色器的真实 GPU 编译与音频参数差异绘制。没有 GPU 访问时后半段明确返回 77（不可用），不计作 GPU 通过。
+# 应用图标
+
+应用图标采用近黑色圆角底板，单条连续彩虹渐变光环，轮廓轻微起伏，细亮线芯配柔和光晕，中心留空，呼应生命光环特效。Apple 图标资源位于 `apple/Resources/Assets.xcassets/AppIcon.appiconset`，Android 启动器图标位于 `android/app/src/main/res`；图标可由 `scripts/generate-app-icon.swift` 重新绘制，macOS ICNS 由 `scripts/package-macos-icon.py` 打包。Windows 使用 `scripts/package-windows-icon.py` 将同一组 PNG 尺寸打包成 ICO 与 RES；应用窗口、EXE 和安装程序均嵌入该图标，Windows 原生 CMake 构建使用 `windows/resources/app.rc`。

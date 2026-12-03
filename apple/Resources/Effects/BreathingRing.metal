@@ -1,6 +1,7 @@
+#define FX_PIXEL_Y_DOWN 1
 #include <metal_stdlib>
 using namespace metal;
-struct Uniforms { float2 resolution; float time; float intensity; float4 audio; float4 motion; float outerRing; };
+struct Uniforms { float2 resolution; float time; float intensity; float4 audio; float4 motion; };
 struct VertexOut { float4 position [[position]]; };
 vertex VertexOut effectVertex(uint id [[vertex_id]]) {
  float2 positions[3]={float2(-1,-1),float2(3,-1),float2(-1,3)};
@@ -21,68 +22,60 @@ float3 fxShockwave(float r, float origin, float beat, float3 color) {
     return color*exp(-abs(r-radius)/0.0024)*beat*beat*0.72;
 }
 
-float3 renderEffect(float2 pixel, float2 size, float time, float intensity, float4 audio, float4 motion, float outerRing) {
+float3 renderEffect(float2 pixel, float2 size, float time, float intensity, float4 audio, float4 motion) {
     float m=min(size.x,size.y);
     float2 p=(pixel-size*0.5)/m;
-    float t=time+motion.y*0.38;
-    // The ring rests small and dim. A detected onset attacks immediately,
-    // then the shaped envelope gives it a slower, fluid release.
-    float pulse=pow(clamp(motion.x,0.0,1.0),0.30);
-    float radius=mix(0.142,0.252,pulse);
+    float t=time;
     float r=length(p);
     float a=atan2(p.y,p.x);
-    float warp=(0.0042*sin(a*3.0+t*0.72)+0.0028*sin(a*7.0-t*0.48)+0.0018*sin(a*11.0+t*0.31))*(0.65+0.30*pulse);
-    warp+=sin(a*32.0+t*2.1)*audio.w*0.0028*pulse;
-    float d=r-radius-warp;
+#if FX_PIXEL_Y_DOWN
+    a=-a;
+#endif
     float aa=0.75/m;
-    float energy=intensity*(0.018+2.05*pulse);
-    // Keep unlit pixels truly black; only the effect glow adds background light.
     float3 col=float3(0.0);
-    // Continuous chromatic phase around a turbulent, antialiased silhouette.
-    float phase=a/6.2831853-t*0.042+0.065*sin(a*3.0+t*0.35);
-    float3 hue=fxPalette(phase+0.04);
-    hue=hue*hue;
-    // Pixel-sized luminous cores stay distinct from the narrower colored glow.
-    float coreDistance=d/(0.00065+aa);
-    float core=exp(-coreDistance*coreDistance);
-    float filament=exp(-abs(d)/(0.0019+aa));
-    float bloom=exp(-abs(d)/(0.009+0.006*pulse));
-    float outer=exp(-abs(d)/(0.025+0.030*pulse));
-    col+=hue*(filament*2.7+bloom*0.72+outer*0.14)*energy;
-    col+=(float3(0.62,0.72,0.86)+hue*0.38)*core*0.90*energy;
-    // Three offset ribbons travel at independent phases.
+
+    // Three separate closed contours; frequency energy changes each ring's shape, not its brightness.
     for(int i=0;i<3;i++) {
         float f=float(i);
-        float dr=d-(0.006+f*0.004)*(0.65+0.55*pulse)*sin(a*(2.0+f)+t*(0.46-f*0.18)+f*2.1);
-        float3 ribbon=fxPalette(phase+f*0.115+0.08);
-        col+=ribbon*ribbon*exp(-abs(dr)/(0.0008+aa))*0.58*energy;
+        float band=audio.y;
+        if(i==1) band=audio.z;
+        else if(i==2) band=audio.w;
+        band=clamp(band,0.0,1.35)/1.35;
+
+        float phaseOffset=f*2.0943951;
+        float rotationSpeed=0.022;
+        if(i==1) rotationSpeed=0.032;
+        else if(i==2) rotationSpeed=0.016;
+        float ringAngle=a+t*rotationSpeed;
+        // Integer angular harmonics meet exactly at the seam, so the contour stays closed at every audio level.
+        float idleWave=(0.0042+0.0007*sin(t*1.25+phaseOffset))*sin(ringAngle*3.0+phaseOffset)
+                      +(0.0028+0.0005*sin(t*0.92-phaseOffset))*sin(ringAngle*7.0+phaseOffset*1.7)
+                      +(0.0018+0.0003*sin(t*1.48+phaseOffset))*sin(ringAngle*11.0-phaseOffset*0.6);
+        float drive=pow(band,0.78);
+        float waveSpeed=0.55+drive*1.8;
+        float musicWave=drive*(0.020*sin(ringAngle*3.0+t*waveSpeed+phaseOffset+0.5)
+                              +0.010*sin(ringAngle*7.0-t*waveSpeed*0.72+phaseOffset*1.7)
+                              +0.005*sin(ringAngle*11.0+t*waveSpeed*0.46-phaseOffset*0.6));
+        float ringRadius=0.244+(f-1.0)*0.010+drive*0.008;
+        float d=abs(r-ringRadius-idleWave-musicWave);
+
+        // Keep all three rings equally luminous while retaining the flowing rainbow palette.
+        float huePhase=ringAngle/6.2831853+0.065*sin(ringAngle*3.0)+f*0.055;
+        float3 color=fxPalette(huePhase+0.04);
+        color=color*color;
+        float luminance=dot(color,float3(0.2126,0.7152,0.0722));
+        color*=0.72/max(luminance,0.001);
+
+        float core=exp(-pow(d/(0.00055+aa*0.7),2.0));
+        float filament=exp(-d/(0.0011+aa*0.8));
+        float tightGlow=exp(-d/0.0045);
+        float energy=intensity*(0.94+0.06*(0.5+0.5*sin(t*1.05)));
+        col+=color*(core*1.65+filament*1.10+tightGlow*0.18)*energy;
     }
-    float inside=1.0-smoothstep(radius-0.015,radius+0.008,r);
-    float cloud=0.5+0.5*sin(p.x*14.0+sin(p.y*16.0+t*0.6)*1.6-t*0.48);
-    float veil=exp(-abs(r-radius*0.78-0.015*sin(a*3.0+t*0.5))/0.023);
-    col+=inside*fxPalette(phase+0.14)*veil*(0.018+0.034*cloud)*energy;
-    float2 reflection=p-float2(-0.075,-0.115);
-    col+=float3(0.13,0.23,0.28)*exp(-dot(reflection,reflection)/0.004)*inside*0.19;
-    // Center bars flare with the onset and disappear back into the idle state.
-    for(int i=0;i<5;i++) {
-        float f=float(i)-2.0;
-        float h=0.006+(0.010+0.034*pulse)*(1.0-abs(f)*0.17)*(0.90+0.10*sin(t*1.7+float(i)*0.8));
-        float2 q=abs(p-float2(f*0.015,0.0))-float2(0.0022,h);
-        float sd=length(max(q,float2(0.0,0.0)))+min(max(q.x,q.y),0.0)-0.002;
-        float mark=1.0-smoothstep(-aa,aa,sd);
-        col+=float3(0.48,0.83,1.0)*mark*(0.025+1.75*pulse)*intensity;
-        col+=float3(0.06,0.18,0.30)*exp(-max(sd,0.0)*190.0)*0.16*energy;
-    }
-    // Ninety-six radial light blades sample the actual logarithmic spectrum.
-    float spoke=abs(fract((a/6.2831853+0.5)*96.0)-0.5);
-    float bladeHeight=0.006+motion.w*motion.w*0.070;
-    float blade=step(radius+0.024,r)*(1.0-smoothstep(radius+0.024+bladeHeight,radius+0.027+bladeHeight,r));
-    blade*=exp(-spoke*spoke*95.0)*motion.z*min(1.0,audio.x*3.0);
-    col+=(hue*1.8+float3(0.15,0.23,0.30))*blade*intensity*pulse;
-    col+=fxShockwave(r,radius+0.012,pulse,fxPalette(phase+0.15))*intensity*outerRing;
-    col*=1.0-0.22*smoothstep(0.25,0.9,r);
-    float3 outputColor=pow(1.0-exp(-col),float3(0.4545,0.4545,0.4545));
-    // Stable triangular dither breaks up 8-bit color banding in dark glow falloff.
+
+    // Preserve a clean, unlit center while keeping a tight antialiased edge around each ring.
+    col*=smoothstep(0.190,0.207,r);
+    float3 outputColor=pow(1.0-exp(-max(col,float3(0.0))),float3(0.4545));
     float2 pixelCell=floor(pixel);
     float noise=fxHash(pixelCell+float2(17.0,31.0))-fxHash(pixelCell+float2(113.0,71.0));
     float luminance=dot(outputColor,float3(0.2126,0.7152,0.0722));
@@ -96,5 +89,5 @@ fragment float4 effectFragment(VertexOut in [[stage_in]],constant Uniforms& u [[
  int lo=int(floor(index));
  float band=mix(spectrum[lo],spectrum[(lo+1)%32],fract(index));
  float4 motion=u.motion; motion.w=band;
- return float4(renderEffect(in.position.xy,u.resolution,u.time,u.intensity,u.audio,motion,u.outerRing),1);
+ return float4(renderEffect(in.position.xy,u.resolution,u.time,u.intensity,u.audio,motion),1);
 }

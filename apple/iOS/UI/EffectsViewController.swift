@@ -2,88 +2,134 @@ import UIKit
 import MetalKit
 
 final class EffectsViewController: UIViewController {
-    var metalView: MTKView!
-    var renderer: EffectRenderer!
-    let pause=UIButton(type:.system)
-    let status=UILabel()
-    var userPaused=false
-    var active=true
-    let subtitleLabel=UILabel()
-    let effectPicker=UISegmentedControl(items:EffectDefinition.all.map { $0.name })
-    override var preferredStatusBarStyle:UIStatusBarStyle { .lightContent }
+    private var metalView: MTKView!
+    private var renderer: EffectRenderer!
+    private let settingsButton = UIButton(type: .system)
+    private let settingsPanel = UIView()
+    private let effectPicker = UISegmentedControl(items: EffectDefinition.all.map(\.name))
+    private let pauseButton = UIButton(type: .system)
+    private let intensitySlider = UISlider()
+    private var userPaused = false
+    private var active = true
+
+    override var prefersStatusBarHidden: Bool { true }
+    override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
+
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor=UIColor(red:0.02,green:0.03,blue:0.06,alpha:1)
-        metalView=MTKView(frame:view.bounds); metalView.autoresizingMask=[.flexibleWidth,.flexibleHeight]; view.addSubview(metalView)
-        do { renderer=try EffectRenderer(view:metalView) } catch {
-            let label=UILabel(frame:view.bounds); label.text="Metal 初始化失败：\(error.localizedDescription)"; label.textColor = .white; label.numberOfLines=0; view.addSubview(label); return
+        view.backgroundColor = .black
+        metalView = MTKView(frame: view.bounds)
+        metalView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        metalView.backgroundColor = .black
+        view.addSubview(metalView)
+        do { renderer = try EffectRenderer(view: metalView) } catch {
+            let label = UILabel(frame: view.bounds)
+            label.text = "Metal 初始化失败：\(error.localizedDescription)"
+            label.textColor = .white; label.numberOfLines = 0; view.addSubview(label)
+            return
         }
-        metalView.preferredFramesPerSecond=UIScreen.main.maximumFramesPerSecond
-        func label(_ text:String,_ size:CGFloat,_ white:CGFloat,_ weight:UIFont.Weight = .regular)->UILabel {
-            let l=UILabel(); l.text=text; l.font = .systemFont(ofSize:size,weight:weight); l.textColor=UIColor(white:white,alpha:1); l.textAlignment = .center; l.translatesAutoresizingMaskIntoConstraints=false; view.addSubview(l); return l
-        }
-        let brand=label("L U M A   /   光 影 动 效",10,0.61,.medium)
-        let title=label("让光，慢下来。",34,0.95,.light)
-        subtitleLabel.font = .systemFont(ofSize:12)
-        subtitleLabel.textColor = UIColor(white:0.68,alpha:1)
-        subtitleLabel.textAlignment = .center
-        subtitleLabel.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(subtitleLabel)
-        effectPicker.selectedSegmentIndex = 0
-        effectPicker.translatesAutoresizingMaskIntoConstraints = false
-        effectPicker.accessibilityLabel = "光影特效"
-        effectPicker.addTarget(self,action:#selector(effectChanged),for:.valueChanged)
-        view.addSubview(effectPicker)
-        status.font = .systemFont(ofSize:12); status.textColor=UIColor(red:0.47,green:0.82,blue:0.82,alpha:1); status.textAlignment = .center
-        status.translatesAutoresizingMaskIntoConstraints=false; view.addSubview(status)
-        let hint=label("轻触画面，暂停这一刻",11,0.43)
-        let tech=label("M E T A L   ·   R E A L T I M E   L I G H T",8,0.35)
-        var config=UIButton.Configuration.tinted(); config.title="暂停呼吸"; config.baseForegroundColor=UIColor(white:0.9,alpha:1); config.baseBackgroundColor=UIColor(white:0.35,alpha:1); config.cornerStyle = .capsule
-        config.contentInsets=NSDirectionalEdgeInsets(top:12,leading:22,bottom:12,trailing:22)
-        pause.configuration=config; pause.addTarget(self,action:#selector(toggle),for:.touchUpInside); pause.translatesAutoresizingMaskIntoConstraints=false; view.addSubview(pause)
-        let slider=UISlider(); slider.minimumValue=0.3; slider.maximumValue=1.8; slider.value=1
-        slider.tintColor=UIColor(red:0.48,green:0.70,blue:0.85,alpha:1); slider.accessibilityLabel="光强"; slider.translatesAutoresizingMaskIntoConstraints=false
-        slider.addTarget(self,action:#selector(strength(_:)),for:.valueChanged); view.addSubview(slider)
-        let strengthLabel=label("光强",11,0.55)
-        let orb=UIButton(type:.custom); orb.accessibilityLabel="光影画面，点按暂停或继续"; orb.addTarget(self,action:#selector(toggle),for:.touchUpInside); orb.translatesAutoresizingMaskIntoConstraints=false; view.addSubview(orb)
-        let safe=view.safeAreaLayoutGuide
-        NSLayoutConstraint.activate([
-            effectPicker.topAnchor.constraint(equalTo:safe.topAnchor,constant:8),effectPicker.centerXAnchor.constraint(equalTo:view.centerXAnchor),
-            effectPicker.widthAnchor.constraint(lessThanOrEqualTo:view.widthAnchor,constant:-32),
-            brand.topAnchor.constraint(equalTo:effectPicker.bottomAnchor,constant:19),brand.centerXAnchor.constraint(equalTo:view.centerXAnchor),
-            title.topAnchor.constraint(equalTo:brand.bottomAnchor,constant:22),title.centerXAnchor.constraint(equalTo:view.centerXAnchor),
-            subtitleLabel.topAnchor.constraint(equalTo:title.bottomAnchor,constant:11),subtitleLabel.centerXAnchor.constraint(equalTo:view.centerXAnchor),
-            pause.leadingAnchor.constraint(equalTo:view.centerXAnchor,constant:-145),pause.bottomAnchor.constraint(equalTo:safe.bottomAnchor,constant:-43),pause.widthAnchor.constraint(equalToConstant:126),
-            strengthLabel.leadingAnchor.constraint(equalTo:pause.trailingAnchor,constant:23),strengthLabel.centerYAnchor.constraint(equalTo:pause.centerYAnchor),
-            slider.leadingAnchor.constraint(equalTo:strengthLabel.trailingAnchor,constant:10),slider.widthAnchor.constraint(equalToConstant:105),slider.centerYAnchor.constraint(equalTo:pause.centerYAnchor),
-            status.centerXAnchor.constraint(equalTo:view.centerXAnchor),status.bottomAnchor.constraint(equalTo:pause.topAnchor,constant:-47),
-            hint.centerXAnchor.constraint(equalTo:view.centerXAnchor),hint.topAnchor.constraint(equalTo:status.bottomAnchor,constant:10),
-            tech.centerXAnchor.constraint(equalTo:view.centerXAnchor),tech.bottomAnchor.constraint(equalTo:safe.bottomAnchor,constant:-10),
-            orb.centerXAnchor.constraint(equalTo:view.centerXAnchor),orb.centerYAnchor.constraint(equalTo:view.centerYAnchor),orb.widthAnchor.constraint(equalTo:view.widthAnchor,multiplier:0.58),orb.heightAnchor.constraint(equalTo:orb.widthAnchor)
-        ])
-        userPaused=UIAccessibility.isReduceMotionEnabled; updateState()
-        NotificationCenter.default.addObserver(self,selector:#selector(background),name:UIApplication.didEnterBackgroundNotification,object:nil)
-        NotificationCenter.default.addObserver(self,selector:#selector(foreground),name:UIApplication.willEnterForegroundNotification,object:nil)
+        metalView.preferredFramesPerSecond = UIScreen.main.maximumFramesPerSecond
+        configureSettings()
+        userPaused = UIAccessibility.isReduceMotionEnabled
+        updateState()
+        NotificationCenter.default.addObserver(self, selector: #selector(background), name: UIApplication.didEnterBackgroundNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(foreground), name: UIApplication.willEnterForegroundNotification, object: nil)
     }
-    @objc func effectChanged() {
-        let effect=EffectDefinition.all[effectPicker.selectedSegmentIndex]
-        status.text="正在载入 · \(effect.name)"
+
+    private func configureSettings() {
+        settingsButton.translatesAutoresizingMaskIntoConstraints = false
+        settingsButton.tintColor = .white
+        settingsButton.setImage(UIImage(systemName: "gearshape.fill"), for: .normal)
+        settingsButton.accessibilityLabel = "设置"
+        settingsButton.addTarget(self, action: #selector(toggleSettings), for: .touchUpInside)
+        view.addSubview(settingsButton)
+
+        settingsPanel.translatesAutoresizingMaskIntoConstraints = false
+        settingsPanel.backgroundColor = UIColor(white: 0.04, alpha: 0.5)
+        settingsPanel.layer.cornerRadius = 16
+        settingsPanel.layer.borderWidth = 1
+        settingsPanel.layer.borderColor = UIColor(white: 1, alpha: 0.18).cgColor
+        settingsPanel.isHidden = true
+        view.addSubview(settingsPanel)
+
+        let heading = UILabel()
+        heading.text = "设置"; heading.textColor = .white
+        heading.font = .systemFont(ofSize: 14, weight: .semibold)
+        effectPicker.selectedSegmentIndex = 0
+        effectPicker.addTarget(self, action: #selector(effectChanged), for: .valueChanged)
+        effectPicker.accessibilityLabel = "光影特效"
+
+        var pauseConfig = UIButton.Configuration.tinted()
+        pauseConfig.title = "暂停播放"
+        pauseConfig.baseForegroundColor = .white
+        pauseConfig.baseBackgroundColor = UIColor(white: 0.35, alpha: 1)
+        pauseButton.configuration = pauseConfig
+        pauseButton.addTarget(self, action: #selector(togglePause), for: .touchUpInside)
+
+        intensitySlider.minimumValue = 0.3
+        intensitySlider.maximumValue = 1.8
+        intensitySlider.value = renderer.intensity
+        intensitySlider.accessibilityLabel = "光强"
+        intensitySlider.addTarget(self, action: #selector(strengthChanged), for: .valueChanged)
+        let strengthLabel = UILabel()
+        strengthLabel.text = "光强"; strengthLabel.textColor = UIColor(white: 0.88, alpha: 1)
+        strengthLabel.font = .systemFont(ofSize: 12)
+
+        let sliderRow = UIStackView(arrangedSubviews: [strengthLabel, intensitySlider])
+        sliderRow.axis = .horizontal; sliderRow.alignment = .center; sliderRow.spacing = 12
+        let stack = UIStackView(arrangedSubviews: [heading, effectPicker, pauseButton, sliderRow])
+        stack.axis = .vertical; stack.alignment = .fill; stack.spacing = 14
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        settingsPanel.addSubview(stack)
+
+        let safe = view.safeAreaLayoutGuide
+        NSLayoutConstraint.activate([
+            settingsButton.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 18),
+            settingsButton.bottomAnchor.constraint(equalTo: safe.bottomAnchor, constant: -14),
+            settingsButton.widthAnchor.constraint(equalToConstant: 44),
+            settingsButton.heightAnchor.constraint(equalToConstant: 44),
+            settingsPanel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
+            settingsPanel.bottomAnchor.constraint(equalTo: settingsButton.topAnchor, constant: -10),
+            settingsPanel.widthAnchor.constraint(equalToConstant: min(320, UIScreen.main.bounds.width - 32)),
+            stack.leadingAnchor.constraint(equalTo: settingsPanel.leadingAnchor, constant: 16),
+            stack.trailingAnchor.constraint(equalTo: settingsPanel.trailingAnchor, constant: -16),
+            stack.topAnchor.constraint(equalTo: settingsPanel.topAnchor, constant: 16),
+            stack.bottomAnchor.constraint(equalTo: settingsPanel.bottomAnchor, constant: -16)
+        ])
+    }
+
+    @objc private func toggleSettings() { settingsPanel.isHidden.toggle() }
+    @objc private func togglePause() { userPaused.toggle(); updateState() }
+    @objc private func strengthChanged() {
+        renderer.intensity = intensitySlider.value
+        if userPaused && active { metalView.draw() }
+    }
+    @objc private func effectChanged() {
+        guard EffectDefinition.all.indices.contains(effectPicker.selectedSegmentIndex) else { return }
+        let effect = EffectDefinition.all[effectPicker.selectedSegmentIndex]
         renderer.select(effect) { [weak self] result in
-            guard let self=self else { return }
-            switch result {
-            case .success: self.updateState(); self.metalView.draw()
-            case .failure(let error):
-                self.effectPicker.selectedSegmentIndex=EffectDefinition.all.firstIndex(of:self.renderer.effect) ?? 0
-                self.updateState()
-                let alert=UIAlertController(title:"无法载入特效",message:error.localizedDescription,preferredStyle:.alert)
-                alert.addAction(UIAlertAction(title:"好",style:.default));self.present(alert,animated:true)
+            guard let self = self else { return }
+            if case .failure(let error) = result {
+                self.effectPicker.selectedSegmentIndex = EffectDefinition.all.firstIndex(of: self.renderer.effect) ?? 0
+                let alert = UIAlertController(title: "无法载入特效", message: error.localizedDescription, preferredStyle: .alert)
+                alert.addAction(UIAlertAction(title: "好", style: .default))
+                self.present(alert, animated: true)
+            } else if self.userPaused {
+                self.metalView.draw()
             }
         }
     }
-    @objc func toggle() { userPaused.toggle(); updateState() }
-    func updateState() { renderer.running = !userPaused && active; metalView.isPaused=userPaused || !active; if userPaused && active { metalView.draw() }; pause.configuration?.title=userPaused ? "继续播放" : "暂停播放"; subtitleLabel.text=renderer.effect.description; status.text=userPaused ? "○  光停在这一刻" : "●  \(renderer.effect.name) · 播放中" }
-    @objc func strength(_ slider:UISlider) { renderer.intensity=slider.value; if userPaused { metalView.draw() } }
-    @objc func background() { active=false; updateState() }
-    @objc func foreground() { active=true; updateState() }
+
+    private func updateState() {
+        renderer.running = !userPaused && active
+        metalView.isPaused = userPaused || !active
+        var config = pauseButton.configuration
+        config?.title = userPaused ? "继续播放" : "暂停播放"
+        pauseButton.configuration = config
+        if userPaused && active { metalView.draw() }
+    }
+
+    @objc private func background() { active = false; updateState() }
+    @objc private func foreground() { active = true; updateState() }
     deinit { NotificationCenter.default.removeObserver(self) }
 }

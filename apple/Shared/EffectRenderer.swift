@@ -7,7 +7,6 @@ struct RenderUniforms {
     var intensity: Float
     var audio = SIMD4<Float>.zero
     var motion = SIMD4<Float>.zero
-    var outerRing: Float = 1
 }
 
 final class EffectRenderer: NSObject, MTKViewDelegate {
@@ -24,7 +23,6 @@ final class EffectRenderer: NSObject, MTKViewDelegate {
     var audioFeatures = AudioFeatures.silent
     var audioEnabled = false
     var audioSensitivity: Float = 1.5
-    var outerRingEnabled = true
     private var audioLevels = SIMD4<Float>.zero
     private var audioBeat: Float = 0
     private var audioDrive: Float = 0
@@ -87,7 +85,6 @@ final class EffectRenderer: NSObject, MTKViewDelegate {
         var params = RenderUniforms(resolution: SIMD2(Float(drawable.texture.width), Float(drawable.texture.height)), time: elapsed, intensity: intensity)
         params.audio = audioLevels
         params.motion = SIMD4(audioBeat, audioDrive, audioEnabled ? 1 : 0, 0)
-        params.outerRing = outerRingEnabled ? 1 : 0
         encoder.setRenderPipelineState(pipeline)
         encoder.setFragmentBytes(&params, length: MemoryLayout<RenderUniforms>.stride, index: 0)
         spectrum.withUnsafeBytes { encoder.setFragmentBytes($0.baseAddress!, length: $0.count, index: 1) }
@@ -107,14 +104,23 @@ final class EffectRenderer: NSObject, MTKViewDelegate {
         }
         guard running else { return }
         let stale = ProcessInfo.processInfo.systemUptime - audioFeatures.timestamp > 0.25
-        let blend = 1 - exp(-delta / 0.028)
         for i in 0..<4 {
             let target = stale ? 0 : min(1.35, audioFeatures.levels[i] * audioSensitivity)
+            let blend: Float
+            if effect.id == "breathing-ring" {
+                let strength = min(max(target / 1.35, 0), 1)
+                let attack = 0.055 - strength * 0.040
+                let timeConstant = target > audioLevels[i] ? attack : 0.62
+                blend = 1 - exp(-delta / timeConstant)
+            } else {
+                blend = 1 - exp(-delta / 0.028)
+            }
             audioLevels[i] += (target - audioLevels[i]) * blend
         }
         audioBeat = stale ? audioBeat * exp(-delta / 0.13) : min(1, audioFeatures.beat * audioSensitivity)
         for i in spectrum.indices {
             let target = stale ? 0 : min(1.25, audioFeatures.spectrum[i] * audioSensitivity)
+            let blend = 1 - exp(-delta / 0.028)
             spectrum[i] += (target - spectrum[i]) * blend
         }
         audioDrive += delta * (audioLevels.x * 1.5 + audioLevels.y * 2 + audioBeat * 1.4)
@@ -135,7 +141,6 @@ final class EffectRenderer: NSObject, MTKViewDelegate {
         var u = RenderUniforms(resolution: SIMD2(Float(width),Float(height)), time: time, intensity: intensity)
         u.audio = audioLevels
         u.motion = SIMD4(audioBeat, audioDrive, audioEnabled ? 1 : 0, 0)
-        u.outerRing = outerRingEnabled ? 1 : 0
         encoder.setRenderPipelineState(pipeline)
         encoder.setFragmentBytes(&u, length: MemoryLayout<RenderUniforms>.stride,index: 0)
         spectrum.withUnsafeBytes { encoder.setFragmentBytes($0.baseAddress!, length: $0.count, index: 1) }
