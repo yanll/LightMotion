@@ -58,10 +58,10 @@ fragment float4 effectFragment(VertexOut in [[stage_in]],constant Uniforms& u [[
     glsl = body.replace('atan2(', 'atan(').replace('float2', 'vec2').replace('float3', 'vec3').replace('float4', 'vec4')
     emit(f"android/app/src/main/shaders/{effect['id']}.frag", '''#version 450
 #define FX_PIXEL_Y_DOWN 0
-layout(push_constant) uniform Params { vec2 resolution; float time; float intensity; } u;
+layout(push_constant) uniform Params { vec2 resolution; float time; float intensity; vec4 audio; vec4 motion; } u;
 layout(location=0) out vec4 outColor;
 ''' + glsl + '''
-void main() { outColor=vec4(renderEffect(gl_FragCoord.xy,u.resolution,u.time,u.intensity,vec4(0.0),vec4(0.0)),1); }
+void main() { outColor=vec4(renderEffect(gl_FragCoord.xy,u.resolution,u.time,u.intensity,u.audio,u.motion),1); }
 ''')
     hlsl = hlsl_header + body.replace('fract(', 'frac(') + '''
 float4 PSMain(VertexOut v) : SV_TARGET { return float4(renderEffect(v.position.xy,resolution,time,intensity,float4(0.0,0.0,0.0,0.0),float4(0.0,0.0,0.0,0.0)),1); }

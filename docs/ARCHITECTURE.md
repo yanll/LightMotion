@@ -18,12 +18,15 @@
 | `scripts/generate-shaders.py` | 平台着色器、原生效果目录及像素 Y 轴约定 |
 | `apple/Shared/EffectRenderer.swift` | Metal 帧提交、播放时间、光强、音频平滑和参数绑定 |
 | `apple/Shared/Effects/EffectPipelineStore.swift` | 管线编译队列与缓存 |
-| `apple/Shared/Audio/AudioFeatures.swift` | 平台采集 API 无关的信号快照 |
+| `apple/Shared/Audio/AudioFeatures.swift` | 共享特征快照与 Apple 采集后端接口 |
 | `apple/macOS/UI/EffectsWindowController.swift` | 设置面板、播放、光强、音频开关、灵敏度与频谱 |
 | `apple/macOS/Audio/` | 采集会话、Core Audio Tap、PCM 缓冲和频谱分析 |
 | `apple/iOS/UI/EffectsViewController.swift` | UIKit 设置面板、效果选择、播放与光强 |
 | `apple/Resources/Effects/*.metal` | 生成的 Metal 源码资源，运行时编译 |
 | `android/app/src/main/java/.../rendering/` | Choreographer 调度、状态、渲染线程和 JNI 调用 |
+| `android/app/src/main/java/.../audio/AudioSignalSource.kt` | Android 特征快照及平台采集接口 |
+| `android/app/src/main/java/.../audio/AndroidPlaybackAudioCapture.kt` | MediaProjection 回放采集、FFT 与信号分析 |
+| `android/app/src/main/java/.../audio/AudioProjectionService.kt` | 投影授权后的前台服务保活与生命周期 |
 | `android/app/src/main/cpp/renderer.cpp` | JNI 转发 |
 | `android/app/src/main/cpp/VulkanRenderer.h` | Vulkan 设备、交换链、管线与同步 |
 | `android/app/src/main/shaders/` | 生成的 GLSL，构建时编译为 SPIR-V |
@@ -52,7 +55,7 @@ float3 renderEffect(float2 pixel, float2 size, float time,
 | 后端 | CPU 基础参数 | 音频输入 |
 | --- | --- | --- |
 | Apple Metal | 48 字节：resolution / time / intensity 共 16 字节，audio / motion 各 16 字节 | 32 个 Float 的频谱另绑 fragment buffer(1)；实际采集仅在 macOS 实现 |
-| Android Vulkan | 16 字节 push constants：resolution / time / intensity | 生成入口传零 audio / motion |
+| Android Vulkan | 48 字节 push constants：resolution / time / intensity / audio / motion | Activity 从平台采集接口接收分析结果，经 JNI 逐帧传给 shader |
 | Windows D3D12 | 16 字节基础参数：resolution / time / intensity | 生成入口传零 audio / motion |
 
 生成器为 Metal / HLSL 定义 `FX_PIXEL_Y_DOWN=1`，GLSL 为 0。生命光环据此统一角度方向，使用 `ringAngle = a + time × rotationSpeed`。三环角速度为 0.022、0.032、0.016 弧度/秒，以播放时间独立驱动；音频不修改这三个值。
@@ -71,7 +74,7 @@ float3 renderEffect(float2 pixel, float2 size, float time,
 
 Apple 的 UI 和 MTKView 默认绘制回调在主线程。首个效果同步编译，后续首次选择由独立串行队列编译并缓存，结果回到主线程；选择序号防止旧请求覆盖较新的选择。缓存保留管线，最多三个提交在途。后台、遮挡或暂停时停止持续提交；macOS 失去键盘焦点本身不停止画面。
 
-Android 主线程管理 Choreographer、时间和控制状态；单个 HandlerThread 独占 JNI 句柄与 Vulkan 操作。帧请求合并，状态变化可补绘一帧。Surface 销毁时排空已入队工作并释放原生窗口资源；退出时先释放资源，再停止线程。交换链重建前等待 GPU 空闲，管线按需重建。Activity 状态恢复当前使用效果索引。
+Android 主线程管理 Choreographer、时间、音频快照和控制状态；单个 HandlerThread 独占 JNI 句柄与 Vulkan 操作。AudioRecord 与 FFT 在独立工作线程运行，UI 分发只保留最新特征。用户先授予录音和系统屏幕共享权限，再启动 `mediaProjection` 前台服务；撤销授权、关闭开关或退出时停止采集、清零信号并释放投影。帧请求合并，状态变化可补绘一帧。Surface 销毁时排空已入队工作并释放原生窗口资源；退出时先释放资源，再停止线程。交换链重建前等待 GPU 空闲，管线按需重建。Activity 状态恢复当前使用效果索引。
 
 Windows 的窗口线程持有播放状态和渲染器，首次选择同步编译并缓存管线，失败时保留旧管线并恢复选择。D3D12 fence、双缓冲和帧延迟等待对象负责同步；缩放前等待 GPU。窗口失活或最小化时停止持续绘制。首次 HLSL 编译可能短暂停顿，后续切换复用缓存。
 

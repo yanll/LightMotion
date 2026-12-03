@@ -1,6 +1,6 @@
 #version 450
 #define FX_PIXEL_Y_DOWN 0
-layout(push_constant) uniform Params { vec2 resolution; float time; float intensity; } u;
+layout(push_constant) uniform Params { vec2 resolution; float time; float intensity; vec4 audio; vec4 motion; } u;
 layout(location=0) out vec4 outColor;
 float fxHash(vec2 p) {
     return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);
@@ -50,4 +50,4 @@ vec3 renderEffect(vec2 pixel, vec2 size, float time, float intensity, vec4 audio
     return fxFinish(light);
 }
 
-void main() { outColor=vec4(renderEffect(gl_FragCoord.xy,u.resolution,u.time,u.intensity,vec4(0.0),vec4(0.0)),1); }
+void main() { outColor=vec4(renderEffect(gl_FragCoord.xy,u.resolution,u.time,u.intensity,u.audio,u.motion),1); }

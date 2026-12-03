@@ -67,7 +67,8 @@ struct VulkanRenderer {
         const char* devext=VK_KHR_SWAPCHAIN_EXTENSION_NAME;
         VkDeviceCreateInfo dci{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};dci.queueCreateInfoCount=1;dci.pQueueCreateInfos=&qci;dci.enabledExtensionCount=1;dci.ppEnabledExtensionNames=&devext;
         check(vkCreateDevice(gpu,&dci,nullptr,&device),"Create device");vkGetDeviceQueue(device,queueFamily,0,&queue);
-        VkPushConstantRange range{VK_SHADER_STAGE_FRAGMENT_BIT,0,16};
+        // resolution, time, intensity, four audio levels and four motion values.
+        VkPushConstantRange range{VK_SHADER_STAGE_FRAGMENT_BIT,0,48};
         VkPipelineLayoutCreateInfo lci{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};lci.pushConstantRangeCount=1;lci.pPushConstantRanges=&range;
         check(vkCreatePipelineLayout(device,&lci,nullptr,&layout),"Pipeline layout");
         for(auto& frame:frames) {
@@ -156,7 +157,7 @@ struct VulkanRenderer {
         if(swapchain)vkDestroySwapchainKHR(device,swapchain,nullptr);swapchain=VK_NULL_HANDLE;
     }
     void resize() {check(vkDeviceWaitIdle(device),"Resize wait");clearSwapchain();createSwapchain();}
-    bool draw(float time,float intensity,size_t effectIndex) {
+    bool draw(float time,float intensity,size_t effectIndex,const float* audio,const float* motion) {
         if(!swapchain){resize();if(!swapchain)return true;}
         createPipeline(effectIndex);
         auto& frame=frames[frameIndex];
@@ -170,7 +171,9 @@ struct VulkanRenderer {
         VkRenderPassBeginInfo rp{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};rp.renderPass=pass;rp.framebuffer=buffers[image];rp.renderArea.extent=extent;
         vkCmdBeginRenderPass(frame.command,&rp,VK_SUBPASS_CONTENTS_INLINE);vkCmdBindPipeline(frame.command,VK_PIPELINE_BIND_POINT_GRAPHICS,pipelines[effectIndex]);
         VkViewport viewport{0,0,float(extent.width),float(extent.height),0,1};VkRect2D scissor{{0,0},extent};vkCmdSetViewport(frame.command,0,1,&viewport);vkCmdSetScissor(frame.command,0,1,&scissor);
-        float params[]={float(extent.width),float(extent.height),time,intensity};vkCmdPushConstants(frame.command,layout,VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof(params),params);vkCmdDraw(frame.command,3,1,0,0);vkCmdEndRenderPass(frame.command);check(vkEndCommandBuffer(frame.command),"End frame");
+        float params[12]={float(extent.width),float(extent.height),time,intensity,
+            audio[0],audio[1],audio[2],audio[3],motion[0],motion[1],motion[2],motion[3]};
+        vkCmdPushConstants(frame.command,layout,VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof(params),params);vkCmdDraw(frame.command,3,1,0,0);vkCmdEndRenderPass(frame.command);check(vkEndCommandBuffer(frame.command),"End frame");
         VkPipelineStageFlags wait=VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
         VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};submit.waitSemaphoreCount=1;submit.pWaitSemaphores=&frame.acquired;submit.pWaitDstStageMask=&wait;submit.commandBufferCount=1;submit.pCommandBuffers=&frame.command;submit.signalSemaphoreCount=1;submit.pSignalSemaphores=&presentReady[image];
         check(vkResetFences(device,1,&frame.fence),"Reset fence");check(vkQueueSubmit(queue,1,&submit,frame.fence),"Submit frame");

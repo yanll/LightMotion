@@ -2,7 +2,7 @@ import Foundation
 
 /// Main-thread session state; capture callbacks from superseded sessions are ignored.
 final class AudioReactiveController {
-    private var capture: AnyObject?
+    private var capture: (any AudioSignalCapture)?
     private var session = UUID()
     private(set) var enabled = false
     var onState: ((Bool, String) -> Void)?
@@ -33,17 +33,17 @@ final class AudioReactiveController {
     }
     func stop() {
         session = UUID(); enabled = false
-        if #available(macOS 14.2, *), let source = capture as? SystemAudioCapture { source.stop() }
+        capture?.stop()
         capture = nil
         onFeatures?(.silent)
         onState?(false, "系统音频已停止 · 点击启用音乐律动")
     }
     func shutdown() {
         session = UUID(); enabled = false
-        if #available(macOS 14.2, *), let source = capture as? SystemAudioCapture { source.shutdown() }
+        capture?.shutdown()
         capture = nil
     }
     deinit {
-        if #available(macOS 14.2, *), let source = capture as? SystemAudioCapture { source.shutdown() }
+        capture?.shutdown()
     }
 }

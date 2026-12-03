@@ -4,7 +4,7 @@ import Foundation
 /// Private, non-mutating global system-output tap. Never writes PCM to disk.
 /// All HAL resource ownership and analysis are confined to `queue`.
 @available(macOS 14.2, *)
-final class SystemAudioCapture {
+final class SystemAudioCapture: AudioSignalCapture {
     private let queue = DispatchQueue(label: "studio.luma.audio.capture", qos: .userInitiated)
     private var tap: AudioObjectID = kAudioObjectUnknown
     private var aggregate: AudioObjectID = kAudioObjectUnknown

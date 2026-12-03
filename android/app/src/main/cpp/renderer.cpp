@@ -9,8 +9,15 @@ extern "C" JNIEXPORT jlong JNICALL Java_studio_luma_breath_rendering_VulkanBridg
     try {r->init(ANativeWindow_fromSurface(env,surface),AAssetManager_fromJava(env,assets));return reinterpret_cast<jlong>(r);}
     catch(const std::exception& e){delete r;raise(env,e);return 0;}
 }
-extern "C" JNIEXPORT jboolean JNICALL Java_studio_luma_breath_rendering_VulkanBridge_nativeDraw(JNIEnv* env,jobject,jlong h,jfloat t,jfloat intensity,jint effectIndex) {
-    try{return reinterpret_cast<VulkanRenderer*>(h)->draw(t,intensity,static_cast<size_t>(effectIndex));}catch(const std::exception& e){raise(env,e);return false;}
+extern "C" JNIEXPORT jboolean JNICALL Java_studio_luma_breath_rendering_VulkanBridge_nativeDraw(JNIEnv* env,jobject,jlong h,jfloat t,jfloat intensity,jint effectIndex,jfloatArray audioArray,jfloatArray motionArray) {
+    if (!audioArray || !motionArray || env->GetArrayLength(audioArray)<4 || env->GetArrayLength(motionArray)<4) {
+        env->ThrowNew(env->FindClass("java/lang/IllegalArgumentException"),"Audio and motion vectors must contain four floats");
+        return false;
+    }
+    jfloat audio[4], motion[4];
+    env->GetFloatArrayRegion(audioArray,0,4,audio);
+    env->GetFloatArrayRegion(motionArray,0,4,motion);
+    try{return reinterpret_cast<VulkanRenderer*>(h)->draw(t,intensity,static_cast<size_t>(effectIndex),audio,motion);}catch(const std::exception& e){raise(env,e);return false;}
 }
 extern "C" JNIEXPORT void JNICALL Java_studio_luma_breath_rendering_VulkanBridge_nativeResize(JNIEnv* env,jobject,jlong h) {
     try{reinterpret_cast<VulkanRenderer*>(h)->resize();}catch(const std::exception& e){raise(env,e);}

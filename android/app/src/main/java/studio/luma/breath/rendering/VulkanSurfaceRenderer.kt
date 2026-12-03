@@ -10,6 +10,8 @@ import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.os.Build
 import studio.luma.breath.effects.EffectCatalog
+import studio.luma.breath.audio.AudioFeatures
+import kotlin.math.exp
 import java.util.concurrent.CountDownLatch
 
 /** UI state and frame scheduling live on main; Vulkan objects live on one render thread. */
@@ -30,6 +32,12 @@ class VulkanSurfaceRenderer(
     private var surfaceGeneration = 0
     private var elapsed = 0.0
     private var lastFrame = 0L
+    private var latestFeatures = AudioFeatures.silent
+    private val audioLevels = FloatArray(4)
+    private var audioBeat = 0f
+    private var audioDrive = 0f
+    var audioEnabled = false
+        private set
     var paused = false
         private set
     var intensity = 1f
@@ -54,6 +62,13 @@ class VulkanSurfaceRenderer(
         redraw()
     }
     fun updateIntensity(value: Float) { intensity = value.coerceIn(0.3f, 1.8f); redraw() }
+    fun setAudioEnabled(value: Boolean) {
+        audioEnabled = value
+        if (!value) clearAudio()
+        redraw()
+    }
+    fun submitAudio(features: AudioFeatures) { latestFeatures = features }
+    fun clearAudio() { latestFeatures = AudioFeatures.silent; audioLevels.fill(0f); audioBeat = 0f; audioDrive = 0f; redraw() }
     fun toggle() { paused = !paused; lastFrame = 0; redraw(); schedule() }
     fun setActive(value: Boolean) { active = value; lastFrame = 0; schedule() }
     fun close() {
@@ -75,9 +90,11 @@ class VulkanSurfaceRenderer(
         if (pending) { redrawRequested = true; return }
         pending = true
         val time = elapsed.toFloat(); val light = intensity; val selected = effectIndex
+        val audio = audioLevels.copyOf()
+        val motion = floatArrayOf(audioBeat, audioDrive, if (audioEnabled) 1f else 0f, 0f)
         handler.post {
             try {
-                if (handle != 0L && !VulkanBridge.nativeDraw(handle, time, light, selected)) reportError("Vulkan 渲染中断")
+                if (handle != 0L && !VulkanBridge.nativeDraw(handle, time, light, selected, audio, motion)) reportError("Vulkan 渲染中断")
             } catch (error: Exception) { reportError(error.message ?: "Vulkan 渲染失败") }
             finally {
                 activity.runOnUiThread {
@@ -88,8 +105,24 @@ class VulkanSurfaceRenderer(
         }
     }
     override fun doFrame(frameTimeNanos: Long) {
-        if (lastFrame != 0L && !paused) elapsed += minOf((frameTimeNanos - lastFrame) / 1e9, 0.1)
+        val delta = if (lastFrame != 0L) minOf((frameTimeNanos-lastFrame)/1e9,0.1).toFloat() else 1f/60f
+        if (lastFrame != 0L && !paused) elapsed += delta.toDouble()
+        updateAudio(delta, frameTimeNanos)
         lastFrame = frameTimeNanos; redraw(); schedule()
+    }
+    private fun updateAudio(delta: Float, now: Long) {
+        if (!audioEnabled) { audioLevels.fill(0f); audioBeat = 0f; audioDrive = 0f; return }
+        val nowSeconds = now / 1e9
+        val stale = latestFeatures.timestamp == 0.0 || nowSeconds-latestFeatures.timestamp > 0.25
+        for (i in 0..3) {
+            val target = if (stale) 0f else (latestFeatures.levels[i]*1.5f).coerceAtMost(1.35f)
+            val normalized = (target/1.35f).coerceIn(0f,1f)
+            val tau = if (target > audioLevels[i]) 0.055f-normalized*0.040f else 0.62f
+            audioLevels[i] += (target-audioLevels[i])*(1f-exp(-delta/tau))
+        }
+        val targetBeat = if (stale) 0f else (latestFeatures.beat*1.5f).coerceAtMost(1f)
+        audioBeat = if (stale) audioBeat*exp(-delta/0.13f) else targetBeat
+        audioDrive += delta*(audioLevels[0]*1.5f+audioLevels[1]*2f+audioBeat*1.4f)
     }
     override fun surfaceCreated(holder: SurfaceHolder) {
         if (closed) return

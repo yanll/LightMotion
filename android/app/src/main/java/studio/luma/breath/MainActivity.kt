@@ -6,8 +6,16 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.os.*
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.media.projection.MediaProjection
+import android.media.projection.MediaProjectionConfig
+import android.media.projection.MediaProjectionManager
 import android.view.*
 import android.widget.*
+import studio.luma.breath.audio.AudioProjectionService
+import studio.luma.breath.audio.AudioSignalSource
+import studio.luma.breath.audio.AndroidPlaybackAudioCapture
 import studio.luma.breath.effects.EffectCatalog
 import studio.luma.breath.rendering.VulkanSurfaceRenderer
 
@@ -18,6 +26,11 @@ class MainActivity : Activity() {
     private lateinit var surfaceView: SurfaceView
     private lateinit var settingsButton: ImageButton
     private var settingsPopup: PopupWindow? = null
+    private var audioSwitch: Switch? = null
+    private var audioStatus: TextView? = null
+    private var audioSource: AudioSignalSource? = null
+    private var projection: MediaProjection? = null
+    private var permissionFlowPending = false
     private val cyan = Color.rgb(153,237,240)
     private fun dp(n:Int) = (n*resources.displayMetrics.density).toInt()
 
@@ -80,6 +93,22 @@ class MainActivity : Activity() {
             }
         }
         panel.addView(picker,LinearLayout.LayoutParams(-1,dp(44)).apply { bottomMargin=dp(8) })
+        panel.addView(Switch(this).apply {
+            text = "随音频动态变化"
+            setTextColor(Color.WHITE)
+            isChecked = renderer.audioEnabled
+            contentDescription = "随音频动态变化"
+            setOnCheckedChangeListener { _, checked ->
+                if (checked) requestAudioCapture() else stopAudioCapture("音频律动已关闭")
+            }
+            audioSwitch = this
+        },LinearLayout.LayoutParams(-1,dp(44)))
+        panel.addView(TextView(this).apply {
+            text = if (renderer.audioEnabled) "正在分析系统播放音频" else "启用后需允许录音与屏幕共享"
+            textSize = 11f
+            setTextColor(Color.LTGRAY)
+            audioStatus = this
+        },LinearLayout.LayoutParams(-1,-2).apply { bottomMargin=dp(8) })
         val pause = Button(this).apply {
             isAllCaps = false; text = if(renderer.paused) "继续播放" else "暂停播放"
             setTextColor(Color.WHITE); backgroundTintList = android.content.res.ColorStateList.valueOf(Color.argb(180,55,65,82))
@@ -107,8 +136,115 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun requestAudioCapture() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            updateAudioUi(false, "系统音频采集需要 Android 10 或更新版本")
+            return
+        }
+        if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            permissionFlowPending = true
+            requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), REQUEST_RECORD_AUDIO)
+            return
+        }
+        launchProjectionConsent()
+    }
+
+    private fun launchProjectionConsent() {
+        val manager = getSystemService(MediaProjectionManager::class.java)
+        val captureIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            manager.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())
+        } else manager.createScreenCaptureIntent()
+        @Suppress("DEPRECATION") startActivityForResult(captureIntent, REQUEST_PROJECTION)
+        updateAudioUi(false, "等待屏幕共享授权…")
+    }
+
+    @Deprecated("Uses the platform MediaProjection consent activity")
+    override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?) {
+        super.onActivityResult(requestCode,resultCode,data)
+        if (requestCode != REQUEST_PROJECTION) return
+        if (resultCode != RESULT_OK || data == null) {
+            updateAudioUi(false, "屏幕共享授权已取消")
+            return
+        }
+        updateAudioUi(false, "正在启动系统音频采集…")
+        AudioProjectionService.startWhenReady(this, onReady = {
+            if (isFinishing || isDestroyed) {
+                AudioProjectionService.stop(this)
+                return@startWhenReady
+            }
+            try {
+                val manager = getSystemService(MediaProjectionManager::class.java)
+                val activeProjection = manager.getMediaProjection(resultCode, data)
+                    ?: throw IllegalStateException("系统未返回屏幕共享会话")
+                projection = activeProjection
+                val source = AndroidPlaybackAudioCapture(activeProjection)
+                audioSource = source
+                source.start(
+                    onFeatures = { features -> if (audioSource === source) renderer.submitAudio(features) },
+                    onState = { active, message ->
+                        if (audioSource === source) {
+                            if (active) renderer.setAudioEnabled(true)
+                            else {
+                                audioSource = null
+                                projection = null
+                                renderer.setAudioEnabled(false)
+                                AudioProjectionService.stop(this)
+                            }
+                            updateAudioUi(active, message)
+                        }
+                    }
+                )
+            } catch (error: RuntimeException) {
+                projection?.let { runCatching { it.stop() } }
+                projection = null
+                audioSource = null
+                AudioProjectionService.stop(this)
+                updateAudioUi(false, error.message ?: "系统音频初始化失败")
+            }
+        }, onError = { message ->
+            AudioProjectionService.stop(this)
+            updateAudioUi(false, message)
+        })
+    }
+
+    @Deprecated("Uses the platform runtime permission callback")
+    override fun onRequestPermissionsResult(requestCode:Int,permissions:Array<out String>,grantResults:IntArray) {
+        super.onRequestPermissionsResult(requestCode,permissions,grantResults)
+        if (requestCode != REQUEST_RECORD_AUDIO || !permissionFlowPending) return
+        permissionFlowPending = false
+        if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) launchProjectionConsent()
+        else updateAudioUi(false, "需要录音权限才能分析系统播放音频")
+    }
+
+    private fun stopAudioCapture(message:String) {
+        val source = audioSource
+        audioSource = null
+        source?.stop()
+        projection?.let { runCatching { it.stop() } }
+        projection = null
+        renderer.setAudioEnabled(false)
+        AudioProjectionService.stop(this)
+        updateAudioUi(false, message)
+    }
+
+    private fun updateAudioUi(enabled:Boolean,message:String) {
+        audioSwitch?.let { toggle ->
+            if (toggle.isChecked != enabled) {
+                toggle.setOnCheckedChangeListener(null)
+                toggle.isChecked = enabled
+                toggle.setOnCheckedChangeListener { _, checked -> if (checked) requestAudioCapture() else stopAudioCapture("音频律动已关闭") }
+            }
+        }
+        audioStatus?.text = message
+    }
+
     override fun onResume() { super.onResume(); if (::renderer.isInitialized) renderer.setActive(true) }
     override fun onPause() { if (::renderer.isInitialized) renderer.setActive(false); super.onPause() }
     override fun onSaveInstanceState(out:Bundle) { renderer.save(out); super.onSaveInstanceState(out) }
-    override fun onDestroy() { settingsPopup?.dismiss(); if (::renderer.isInitialized) renderer.close(); super.onDestroy() }
+    override fun onDestroy() { settingsPopup?.dismiss(); if (::renderer.isInitialized) { stopAudioCapture("音频律动已关闭"); renderer.close() }; super.onDestroy() }
+
+    private companion object {
+        const val REQUEST_RECORD_AUDIO = 501
+        const val REQUEST_PROJECTION = 502
+    }
 }

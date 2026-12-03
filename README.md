@@ -23,7 +23,7 @@
 | 平台 | 系统与渲染 | 当前产物 | 音频能力 |
 | --- | --- | --- | --- |
 | macOS | macOS 13+，AppKit + Metal | `.app` 和 ZIP，ad-hoc 签名 | 系统输出采集需要 macOS 14.2+，默认关闭 |
-| Android | Android 8.0+ / API 26，Vulkan 1.0.3+ | Debug APK、开发密钥签名的 Release APK | 尚未接入采集，播放基础动画 |
+| Android | Android 8.0+ / API 26，Vulkan 1.0.3+ | Debug APK、开发密钥签名的 Release APK | Android 10+ 可通过屏幕共享授权分析系统播放音频 |
 | Windows | Windows on ARM，支持 D3D12 的 GPU | ARM64 应用 EXE 和按当前用户安装的 EXE | 尚未接入采集，播放基础动画 |
 | iOS | iOS 16+，UIKit + Metal | 真机 ARM64 `.xcarchive` ZIP，待开发签名 | 尚未接入采集，播放基础动画 |
 
@@ -40,6 +40,8 @@ Android 使用 compileSdk / targetSdk 36。显示名为“光影动效”，工�
 设置面板背景目标为 50% 不透明度。Apple 与 Android 使用约 0.5 的背景 alpha；Windows 当前以 `128/255` 设置整个面板的 alpha，控件也会一起变透明，和仅背景透明的目标仍有差异。
 
 在 macOS 14.2+ 打开“音乐律动”，按系统提示允许系统音频访问，然后播放音乐。权限被拒绝时，在“系统设置 → 隐私与安全性 → 屏幕与系统音频录制”检查授权后重新启用。频谱显示分析器原值，灵敏度范围 0.5–2.5，默认 1.5。
+
+Android 10+ 在设置面板打开“随音频动态变化”，先允许录音，再确认系统屏幕共享。Android 会显示前台服务通知；再次关闭开关即可结束共享和采集。系统只提供允许捕获的应用回放音频，因此部分应用或受保护内容可能没有动态响应。
 
 生命光环的低、中、高频分别驱动对应环的波幅、向外扩张量和波形变化；信号越强，响应越明显，减弱后缓慢回落。三环亮度保持一致，旋转不随音频改变。极光流带通过低频增强起伏，中高频驱动细纹与亮点，整体能量及鼓点增强亮度和扫光。
 
@@ -163,7 +165,7 @@ Windows 交叉构建会自动重打包图标并嵌入应用 EXE 与安装程序�
 
 先在[特效需求](design/effects/特效需求.md)和[信号说明](design/effects/信号采集说明.md)记录要求，再创建独立 `.shader` 并在 `design/effects/catalog.json` 注册稳定 ID、名称和 shader 名。运行 `python3 scripts/generate-shaders.py` 生成各平台资源，使用 `--check` 检查同步。不要手改生成文件。
 
-新增效果不需要修改平台渲染器；当前 Apple 具备音频输入契约，实际采集仅在 macOS 实现。Android / Windows 的入口传入零音频参数。真机需验证加载、切换、暂停、光强、缩放、前后台，以及音频强弱变化。
+新增效果不需要修改平台渲染器；Apple 与 Android 共用信号快照语义，并由各自平台实现采集。macOS 和 Android 已接入实际采集；Windows 与 iOS 的入口仍传零音频参数。真机需验证加载、切换、暂停、光强、缩放、前后台，以及音频强弱变化。
 
 ```bash
 bash scripts/test-audio.sh

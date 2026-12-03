@@ -10,3 +10,12 @@ struct AudioFeatures {
     var timestamp: TimeInterval = 0
     static let silent = AudioFeatures()
 }
+
+/// Platform capture backends publish the same feature snapshot to the shared renderer.
+protocol AudioSignalCapture: AnyObject {
+    var onFeatures: ((AudioFeatures) -> Void)? { get set }
+    var onState: ((Bool, String) -> Void)? { get set }
+    func start()
+    func stop()
+    func shutdown()
+}

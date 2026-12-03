@@ -6,7 +6,7 @@ import android.view.Surface
 internal object VulkanBridge {
     init { System.loadLibrary("luma") }
     external fun nativeCreate(surface: Surface, assets: AssetManager): Long
-    external fun nativeDraw(handle: Long, time: Float, intensity: Float, effectIndex: Int): Boolean
+    external fun nativeDraw(handle: Long, time: Float, intensity: Float, effectIndex: Int, audio: FloatArray, motion: FloatArray): Boolean
     external fun nativeResize(handle: Long)
     external fun nativeDestroy(handle: Long)
 }

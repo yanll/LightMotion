@@ -20,7 +20,7 @@ Android、Windows、iOS 当前合包为 `dist/光影动效-Android-Windows-iOS-A
 - 当前应用图标是一个完整闭合的彩虹渐变光环，中心留黑，轮廓轻微波动，有细亮线芯和柔和光晕。Apple、Android 和 Windows 使用同一套源图，不再使用音频柱或三环交织图标。
 - 页面内的生命光环仍是三条独立闭合环；固定慢速顺时针旋转，旋转速度不随音频变化。macOS 的低、中、高频分别驱动对应环的波幅、扩张量和波形变化。
 - 极光流带保留六层光带。目前仍有深色底光，与纯黑背景目标存在差异。
-- macOS 设置面板提供系统音频开关、灵敏度和 32 段频谱；Android、Windows、iOS 尚未实现音频采集。
+- macOS 设置面板提供系统音频开关、灵敏度和 32 段频谱；Android 设置面板提供系统播放音频动态开关，并使用 MediaProjection 权限采集。Windows / iOS 尚未实现音频采集。
 
 ## 本轮已完成校验
 
@@ -28,13 +28,13 @@ Android、Windows、iOS 当前合包为 `dist/光影动效-Android-Windows-iOS-A
 | --- | --- |
 | 共享资源 | `generate-shaders.py --check` 通过；两个效果的生成文件与共享源码一致 |
 | macOS | 原生构建成功；应用已重新签名，新 ICNS 与源资源一致 |
-| Android | Debug / Release 构建成功；验证 ARM64 ELF、两种效果的优化 SPIR-V 与源码一致、SPIR-V 合法性、APK v2 签名及 16 KB ZIP 对齐 |
+| Android | 本轮 Debug / Release 均重新构建成功；包含 MediaProjection 音频采集开关和 48 字节 Vulkan 音频参数，APK 使用开发签名 |
 | Android 图标 | 两个 APK 解码后的透明前景像素与新源图一致；Release 的资源文件名会被优化，不按原始文件名核对 |
 | Windows | 交叉构建应用与安装程序成功；PE 架构为 ARM64，无额外 libstdc++ / libc++ / libgcc DLL 依赖；两个 EXE 内 16–256 px 的五档图标均与源 PNG 一致 |
 | iOS | ARM64 真机代码构建和未签名归档成功；归档包含编译后的图标目录、当前两个 Metal 效果和调试符号；ZIP 完整性检查通过 |
 | 文档交付 | 源码内文档与合包内文档同步，交付清单和 SHA-256 文件随文档更新重算 |
 
-已有音频 DSP 测试覆盖 44.1 / 48 / 96 kHz 频段、32 段频谱、鼓点、持续音、静音、非法 PCM、反相立体声和 Metal 参数布局。执行环境中的 Metal GPU 测试曾因设备不可访问而返回 77，未记为通过。本次文档更新未重新执行原生构建或音频测试。
+已有音频 DSP 测试覆盖 44.1 / 48 / 96 kHz 频段、32 段频谱、鼓点、持续音、静音、非法 PCM、反相立体声和 Metal 参数布局。执行环境中的 Metal GPU 测试曾因设备不可访问而返回 77，未记为通过。本轮重新执行 Android Debug / Release 构建；尚未在 Android 真机上验证授权界面、系统回放捕获及实际视觉响应。
 
 ## 尚未完成的验收
 
