@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Validate native artifacts and export ARM64 installers, source and checksums."""
 import argparse
+from datetime import date
 import hashlib
 import json
 import os
@@ -160,26 +161,33 @@ def main():
         target = out/source.name
         shutil.copy2(source, target)
         files.append(target)
-    for source, name in [(ROOT/'README.md', '光影动效-使用说明.md'), (ROOT/'docs/ARCHITECTURE.md', '光影动效-架构说明.md')]:
-        target = out/name
+    # Preserve relative paths so the exported documents' links still resolve.
+    for relative in (
+        'README.md', 'docs/ARCHITECTURE.md', 'docs/RELEASE.md',
+        'design/effects/特效需求.md', 'design/effects/信号采集说明.md',
+        'design/effects/breathing-ring.shader', 'design/effects/aurora.shader',
+    ):
+        target = out/'文档'/relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        source = ROOT/relative
         shutil.copy2(source, target)
         files.append(target)
     source_zip = out/f'光影动效-源码-{VERSION}.zip'
     source_archive(source_zip)
     files.append(source_zip)
     manifest = {
-        'version': VERSION, 'platform': args.platform, 'date': '2026-11-30', 'project': str(ROOT), 'architecture': 'ARM64',
+        'version': VERSION, 'platform': args.platform, 'date': date.today().isoformat(), 'project': str(ROOT), 'architecture': 'ARM64',
         'effects': effects, 'validation': checks,
-        'macos': '0.3.0 system-audio reactive implementation. Native builds and audio DSP tests passed. Real system-output capture, permission UI and new GPU visuals pending: current desktop/GPU session is unavailable. Ad-hoc signed; ZIP extraction and signature verified.',
-        'audio_dsp_tests': '44.1/48/96 kHz band separation, logarithmic spectrum, kick onset detection, sustained tones, silence release, invalid PCM, anti-phase stereo, 48-byte Metal ABI passed.',
+        'macos': 'Ad-hoc signed. This export verifies bundle version, ARM64 architecture, current Metal resources, signature and ZIP permissions. Runtime verification status is recorded in docs/RELEASE.md.',
+        'audio_dsp_tests': 'Tests cover 44.1/48/96 kHz bands, spectrum, onset, sustained tones, silence, invalid PCM, anti-phase stereo and 48-byte Metal ABI. This exporter does not run tests; see docs/RELEASE.md for recorded results.',
         'system_audio': 'Core Audio private process tap; macOS 14.2+; local analysis only. Permission and real captured audio not yet verified.',
-        'android': 'Existing 0.2.0; system-audio capture not implemented. No new Android package in macos-only export.',
-        'windows': 'Existing 0.2.0; system-audio capture not implemented. No new Windows package in macos-only export.',
-        'ios': 'ARM64 physical-device code compile passed. Installable IPA pending development profile containing the test iPhone; no simulator or unsigned IPA delivered.',
+        'android': 'Current Debug and development-signed Release APKs validated and included. Audio capture is not implemented; device runtime verification pending.' if apks else 'Not included in this macOS-only export. Audio capture is not implemented.',
+        'windows': 'Current ARM64 application and per-user installer validated and included. Audio capture is not implemented; device runtime verification pending.' if windows else 'Not included in this macOS-only export. Audio capture is not implemented.',
+        'ios': 'Not included by this exporter. The separately supplied unsigned device xcarchive requires Apple development signing and a provisioning profile before an installable IPA can be exported.',
         'performance': 'No measured frame-time results yet.',
         'superseded': ['光影动效-macOS-arm64.pkg (old version; excluded from this release)'],
         'app_bundle': {'name': target_app.name, 'executable_sha256': sha(target_app/'Contents/MacOS/Luma')},
-        'files': [{'name': p.name, 'bytes': p.stat().st_size, 'sha256': sha(p)} for p in files]
+        'files': [{'name': p.relative_to(out).as_posix(), 'bytes': p.stat().st_size, 'sha256': sha(p)} for p in files]
     }
     (out/'光影动效-交付清单.json').write_text(json.dumps(manifest, ensure_ascii=False, indent=2)+'\n')
     print(f'Exported {VERSION}: {len(effects)} effects, {len(files)} files and macOS app bundle to {out}')
