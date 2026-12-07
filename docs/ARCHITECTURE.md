@@ -16,6 +16,7 @@
 | `design/effects/<id>.shader` | 每种效果的唯一视觉源码 |
 | `design/shaders/common.shader` | 调色、散列、输出映射等公共函数 |
 | `scripts/generate-shaders.py` | 平台着色器、原生效果目录及像素 Y 轴约定 |
+| `design/shaders/beams.shader` | 背景坐标对齐的音频光束，独立限亮并与主体交叉叠加 |
 | `apple/Shared/EffectRenderer.swift` | Metal 帧提交、播放时间、光强、分频响度均衡、音频包络和参数绑定 |
 | `apple/Shared/Effects/EffectPipelineStore.swift` | 管线编译队列与缓存 |
 | `apple/Shared/Audio/AudioFeatures.swift` | 共享特征快照与 Apple 采集后端接口 |
@@ -67,7 +68,7 @@ float3 renderEffect(float2 pixel, float2 size, float time,
 
 每个生成着色器单独编译，公共函数以 `fx` 为前缀，效果间不共享可变全局状态。纯黑背景是视觉目标；极光流带当前仍在着色器中加入深色底光。
 
-静态背景源为 `design/imgs/bg.png`。`scripts/background_asset.py` 由共享生成器调用，将 8 位 RGB/RGBA PNG 无损转换为小端宽高头与 RGBA 像素缓冲；生成文件忽略版本控制。Metal 绑定 buffer(2)，Vulkan 使用只读 storage buffer 描述符，另以每帧独立的 1,152 字节频谱缓冲避免 CPU/GPU 读写冲突，D3D12 使用根 SRV；缓冲只在初始化上传一次，交换链重建时复用。`design/shaders/background.shader` 统一居中等比铺满、双线性采样和屏幕混合公式。背景不参与音频、几何或转速，关闭时直接输出原效果颜色。Windows 资源 102 内嵌背景，Apple 以 Background 目录打包，Android 以 assets 打包。
+静态背景源为 `design/imgs/bg.png`。`scripts/background_asset.py` 由共享生成器调用，将 8 位 RGB/RGBA PNG 无损转换为小端宽高头与 RGBA 像素缓冲；生成文件忽略版本控制。Metal 绑定 buffer(2)，Vulkan 使用只读 storage buffer 描述符，另以每帧独立的 1,152 字节频谱缓冲避免 CPU/GPU 读写冲突，D3D12 使用根 SRV；缓冲只在初始化上传一次，交换链重建时复用。`design/shaders/background.shader` 统一居中等比铺满、双线性采样和屏幕混合公式。PNG 本身保持静态；音频只驱动其上方独立的融合光束层，不改变主体几何或转速，关闭背景时直接输出原效果颜色。Windows 资源 102 内嵌背景，Apple 以 Background 目录打包，Android 以 assets 打包。
 
 ## 界面与播放
 
@@ -124,3 +125,7 @@ iOS 已使用原 Personal Team 导出可安装的开发 IPA；签名描述文件
 5. 同步文档副本、交付清单与 SHA-256，不用编译结果代替真机验收。
 
 `scripts/test-audio.sh` 验证分析指标、包络与最高灵敏度响度均衡；GPU 测试验证编译、音频差异、最大光强下的散光亮度上限、内圈少量覆盖和中央留黑，不检查旋转方向或闭合轮廓。执行环境无 Metal 设备时返回 77；已有 DSP 测试记录与当前真机验收状态见[交付记录](RELEASE.md)。
+
+## 赛博背景光束合成
+
+`design/shaders/beams.shader` 是与两个特效共用的背景增强层，由生成器同步到 Metal、Vulkan GLSL 与 D3D12 HLSL。顺序为 PNG 等比裁切采样 → 与主体屏幕混合 → 中央细频谱 → 同坐标光束屏幕混合。复用现有 audio / motion / background 参数，不改变缓冲 ABI 或平台采集接口。光束在静音、音频关闭或背景关闭时消失，Windows 零音频输入不会闪动；不使用环线或中央遮罩，光束可穿越人物、光环及频谱，交叉处单独限亮。GPU 检查分别隔离背景层验证强弱信号、零输入、音频开关、跨越光环及频谱、亮度与覆盖范围，以及普通音乐可见度、相同频段强度下的鼓点闪动差异、方形、横屏和竖屏视口；不替代真机性能与音乐观感验收。

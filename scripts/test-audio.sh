@@ -8,4 +8,4 @@ FLAGS=(-O -swift-version 5 -module-cache-path apple/build/macos/cache -framework
 xcrun swiftc "${FLAGS[@]}" "${COMMON[@]}" tests/AudioAnalyzerTests.swift -o build/verification/audio-tests
 ./build/verification/audio-tests
 xcrun swiftc "${FLAGS[@]}" "${COMMON[@]}" tests/MetalAudioTests.swift -o build/verification/metal-audio-tests
-./build/verification/metal-audio-tests "$ROOT"
+./build/verification/metal-audio-tests "$ROOT" "$@"

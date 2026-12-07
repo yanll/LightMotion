@@ -17,7 +17,17 @@ struct MetalAudioTests {
         let background = backgroundData.withUnsafeBytes { device.makeBuffer(bytes: $0.baseAddress!, length: $0.count, options: .storageModeShared)! }
         let shaders = try FileManager.default.contentsOfDirectory(at: root.appendingPathComponent("apple/Resources/Effects"), includingPropertiesForKeys: nil).filter { $0.pathExtension == "metal" }
         for url in shaders {
-            let library = try device.makeLibrary(source: String(contentsOf: url, encoding: .utf8), options: nil)
+            let source = try String(contentsOf: url, encoding: .utf8)
+            // Isolate the background light from the existing rings and spectrum.
+            let beamTestSource = """
+            fragment float4 beamTestFragment(VertexOut in [[stage_in]],constant Uniforms& u [[buffer(0)]],device const uint* bgPixels [[buffer(2)]]) {
+                float2 imageSize=float2(bgPixels[0],bgPixels[1]);
+                float3 background=fxBackgroundColor(in.position.xy,u.resolution,imageSize,bgPixels);
+                if(u.background.x>0.5) background=fxCyberBeams(background,in.position.xy,u.resolution,imageSize,u.time,u.intensity,u.audio,u.motion);
+                return float4(background,1);
+            }
+            """
+            let library = try device.makeLibrary(source: source + beamTestSource, options: nil)
             let descriptor = MTLRenderPipelineDescriptor()
             descriptor.vertexFunction = library.makeFunction(name: "effectVertex")
             descriptor.fragmentFunction = library.makeFunction(name: "effectFragment")
@@ -155,6 +165,97 @@ struct MetalAudioTests {
                 let warm = (256*512+251)*4, cool = (256*512+260)*4
                 precondition(high[warm+2]>high[warm+1] && high[cool+1]>high[cool+2],"Additional 180-degree rotation must put warm peaks left and cool peaks right")
                 print("PASS: independent vertical 256-band waveform, additional 180-degree rotation, balanced EQ, responsive amplitude and unchanged ring geometry")
+
+                let beamDescriptor = MTLRenderPipelineDescriptor()
+                beamDescriptor.vertexFunction = library.makeFunction(name:"effectVertex")
+                beamDescriptor.fragmentFunction = library.makeFunction(name:"beamTestFragment")
+                beamDescriptor.colorAttachments[0].pixelFormat = .bgra8Unorm
+                let beamPipeline = try device.makeRenderPipelineState(descriptor:beamDescriptor)
+                func renderStage(_ strength:Float,width:Int,height:Int,beams:Bool = true,audioEnabled:Bool = true,composite:Bool = false,beat:Float? = nil) throws -> [UInt8] {
+                    let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.bgra8Unorm,width:width,height:height,mipmapped:false)
+                    descriptor.storageMode = .shared;descriptor.usage = [.renderTarget]
+                    let texture = device.makeTexture(descriptor:descriptor)!
+                    let pass = MTLRenderPassDescriptor();pass.colorAttachments[0].texture = texture;pass.colorAttachments[0].storeAction = .store
+                    let command = queue.makeCommandBuffer()!,encoder = command.makeRenderCommandEncoder(descriptor:pass)!
+                    var params = RenderUniforms(resolution:SIMD2(Float(width),Float(height)),time:2.4,intensity:1.8)
+                    params.background.x = beams ? 1 : 0
+                    params.audio = SIMD4(repeating:strength*1.35)
+                    params.motion = SIMD4(beat ?? strength,0,audioEnabled ? 1 : 0,0)
+                    let spectrum = [Float](repeating:0,count:32)+(0..<256).map { strength*Float(0.3+0.3*sin(Double($0)*0.4)) }
+                    encoder.setRenderPipelineState(composite ? pipeline : beamPipeline)
+                    encoder.setFragmentBytes(&params,length:MemoryLayout<RenderUniforms>.stride,index:0)
+                    spectrum.withUnsafeBytes { encoder.setFragmentBytes($0.baseAddress!,length:$0.count,index:1) }
+                    encoder.setFragmentBuffer(background,offset:0,index:2)
+                    encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:3)
+                    encoder.endEncoding();command.commit();command.waitUntilCompleted()
+                    if let error = command.error { throw error }
+                    var pixels = [UInt8](repeating:0,count:width*height*4)
+                    texture.getBytes(&pixels,bytesPerRow:width*4,from:MTLRegionMake2D(0,0,width,height),mipmapLevel:0)
+                    return pixels
+                }
+                for (width,height) in [(512,512),(960,540),(384,680)] {
+                    let reference = try renderStage(0,width:width,height:height,beams:false)
+                    let silence = try renderStage(0,width:width,height:height)
+                    let disabled = try renderStage(1,width:width,height:height,audioEnabled:false)
+                    let soft = try renderStage(0.25,width:width,height:height)
+                    let loud = try renderStage(1,width:width,height:height)
+                    let steady = try renderStage(0.45,width:width,height:height,beat:0)
+                    let beatFlash = try renderStage(0.45,width:width,height:height,beat:1)
+                    let beatTail = try renderStage(0.45,width:width,height:height,beat:0.4)
+                    precondition(silence == reference && disabled == reference,"Beams must disappear exactly in silence or when audio is disabled")
+                    var softEnergy = 0,loudEnergy = 0,litPixels = 0,peak = 0
+                    var steadyEnergy = 0,beatEnergy = 0,tailEnergy = 0,steadyPeak = 0,beatPeak = 0,beatPixels = 0
+                    var ringCrossings = 0,meterCrossings = 0
+                    for y in 0..<height { for x in 0..<width {
+                        let index = (y*width+x)*4
+                        let radius = hypot((Float(x)+0.5-Float(width)*0.5)/Float(min(width,height)),(Float(y)+0.5-Float(height)*0.5)/Float(min(width,height)))
+                        var changed = false
+                        for channel in 0..<3 {
+                            let delta = Int(loud[index+channel])-Int(reference[index+channel])
+                            precondition(delta>=0,"Beams must preserve background details")
+                            let px=abs(Float(x)+0.5-Float(width)*0.5)/Float(min(width,height))
+                            let py=abs(Float(y)+0.5-Float(height)*0.5)/Float(min(width,height))
+                            if delta>=4 && abs(radius-0.244)<=0.028 { ringCrossings += 1 }
+                            if delta>=4 && px<=0.075 && py<=0.17 { meterCrossings += 1 }
+                            softEnergy += Int(soft[index+channel])-Int(reference[index+channel])
+                            loudEnergy += delta;peak = max(peak,delta);changed = changed || delta>1
+                            let steadyDelta=Int(steady[index+channel])-Int(reference[index+channel])
+                            let beatDelta=Int(beatFlash[index+channel])-Int(reference[index+channel])
+                            steadyEnergy += steadyDelta;beatEnergy += beatDelta
+                            tailEnergy += Int(beatTail[index+channel])-Int(reference[index+channel])
+                            steadyPeak=max(steadyPeak,steadyDelta);beatPeak=max(beatPeak,beatDelta)
+                        }
+                        if changed { litPixels += 1 }
+                        if (0..<3).contains(where:{ Int(beatFlash[index+$0])-Int(steady[index+$0])>=8 }) { beatPixels += 1 }
+                    } }
+                    precondition(loudEnergy>softEnergy*2 && litPixels>500,"Beams must remain visible after portrait cropping")
+                    precondition(steadyPeak>=20 && beatPeak>=50 && beatPixels>100,"Ordinary music and beat flashes must be perceptible, not just nonzero pixels")
+                    precondition(beatEnergy>steadyEnergy*2,"At the same band level, a beat must visibly flash the beams")
+                    precondition(tailEnergy*2<steadyEnergy*3,"Beam beat flashes must quickly settle near the sustained light instead of remaining bright")
+                    precondition(ringCrossings>10 && meterCrossings>10,"Beams must cross the rings and central spectrum instead of masking them out")
+                    print("Beam metrics \(width)x\(height): music +\(steadyPeak), beat +\(beatPeak), max +\(peak), lit \(litPixels), beat pixels \(beatPixels)");fflush(stdout)
+                    precondition(peak<=118 && litPixels<width*height/4,"Added beams must stay sparse and bounded without obscuring the stage")
+                    print("PASS: cyber beams \(width)x\(height), visible music / beat peaks +\(steadyPeak) / +\(beatPeak), \(beatPixels) flashing pixels, silence and overlapping beams (max +\(peak))")
+                }
+                if CommandLine.arguments.contains("--previews") {
+                    for strength:Float in [0,0.35,1] {
+                        let width = 960,height = 540
+                        var pixels = try renderStage(strength,width:width,height:height,composite:true)
+                        let bitmap = NSBitmapImageRep(bitmapDataPlanes:nil,pixelsWide:width,pixelsHigh:height,bitsPerSample:8,samplesPerPixel:4,hasAlpha:true,isPlanar:false,colorSpaceName:.deviceRGB,bytesPerRow:width*4,bitsPerPixel:32)!
+                        for i in stride(from:0,to:pixels.count,by:4) { pixels.swapAt(i,i+2) }
+                        pixels.withUnsafeBufferPointer { bitmap.bitmapData!.update(from:$0.baseAddress!,count:pixels.count) }
+                        try bitmap.representation(using:.png,properties:[:])!.write(to:URL(fileURLWithPath:"/private/tmp/luma-cyber-beams-\(Int(strength*100)).png"))
+                    }
+                    // Matched band levels and identical time isolate the musical beat from ring motion.
+                    for (name,beat) in [("steady",Float(0)),("beat",Float(1))] {
+                        let width=384,height=680
+                        var pixels=try renderStage(0.45,width:width,height:height,composite:true,beat:beat)
+                        let bitmap=NSBitmapImageRep(bitmapDataPlanes:nil,pixelsWide:width,pixelsHigh:height,bitsPerSample:8,samplesPerPixel:4,hasAlpha:true,isPlanar:false,colorSpaceName:.deviceRGB,bytesPerRow:width*4,bitsPerPixel:32)!
+                        for i in stride(from:0,to:pixels.count,by:4) { pixels.swapAt(i,i+2) }
+                        pixels.withUnsafeBufferPointer { bitmap.bitmapData!.update(from:$0.baseAddress!,count:pixels.count) }
+                        try bitmap.representation(using:.png,properties:[:])!.write(to:URL(fileURLWithPath:"/private/tmp/luma-cyber-beams-\(name).png"))
+                    }
+                }
             }
             // The background toggle changes only compositing: black effect regions show the image;
             // switching it off reproduces the original effect and its opaque black center.

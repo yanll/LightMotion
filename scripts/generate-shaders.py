@@ -46,6 +46,7 @@ VertexOut VSMain(uint id : SV_VertexID) {
 '''
 spectrum_common = (ROOT / 'design/shaders/spectrum.shader').read_text()
 background_common = (ROOT / 'design/shaders/background.shader').read_text()
+beams_common = (ROOT / 'design/shaders/beams.shader').read_text()
 # Metal buffers are passed explicitly through helper functions; GLSL/HLSL use global bindings.
 metal_background = background_common.replace('float3 fxBackgroundColor(float2 pixel, float2 size, float2 imageSize)',
     'float3 fxBackgroundColor(float2 pixel, float2 size, float2 imageSize, device const uint* bgPixels)').replace('fxBackgroundPixel(', 'fxBackgroundPixel(bgPixels,')
@@ -63,7 +64,7 @@ hlsl_sources = []
 for effect in effects:
     body = '#define FX_CENTER_SPECTRUM ' + ('1' if effect['id'] == 'breathing-ring' else '0') + '\n' + common + '\n' + (ROOT / f"design/effects/{effect['id']}.shader").read_text()
     assert 'float3 renderEffect(' in body, f"Missing renderEffect: {effect['id']}"
-    emit(f"apple/Resources/Effects/{effect['shader']}.metal", metal_header + metal_background + spectrum_common + body + '''
+    emit(f"apple/Resources/Effects/{effect['shader']}.metal", metal_header + metal_background + beams_common + spectrum_common + body + '''
 fragment float4 effectFragment(VertexOut in [[stage_in]],constant Uniforms& u [[buffer(0)]], constant float* spectrum [[buffer(1)]], device const uint* bgPixels [[buffer(2)]]) {
  float2 p=in.position.xy-u.resolution*0.5;
  float index=fract(atan2(p.y,p.x)/6.2831853+0.5)*32.0;
@@ -71,12 +72,17 @@ fragment float4 effectFragment(VertexOut in [[stage_in]],constant Uniforms& u [[
  float band=mix(spectrum[lo],spectrum[(lo+1)%32],fract(index));
  float4 motion=u.motion; motion.w=band;
  float3 color=renderEffect(in.position.xy,u.resolution,u.time,u.intensity,u.audio,motion);
- if(u.background.x>0.5) color=fxOverBackground(color,fxBackgroundColor(in.position.xy,u.resolution,float2(bgPixels[0],bgPixels[1]),bgPixels));
+ if(u.background.x>0.5) {
+  float2 imageSize=float2(bgPixels[0],bgPixels[1]);
+  float3 background=fxBackgroundColor(in.position.xy,u.resolution,imageSize,bgPixels);
+  color=fxOverBackground(color,background);
+ }
  if(u.motion.z>0.5 && FX_CENTER_SPECTRUM!=0) color=fxSpectrumOverlay(color,in.position.xy,u.resolution,spectrum[32+fxSpectrumIndex(in.position.xy,u.resolution)]);
+ if(u.background.x>0.5) color=fxCyberBeams(color,in.position.xy,u.resolution,float2(bgPixels[0],bgPixels[1]),u.time,u.intensity,u.audio,u.motion);
  return float4(color,1);
 }
 ''')
-    glsl = (native_background + spectrum_common + body).replace('atan2(', 'atan(').replace('float2', 'vec2').replace('float3', 'vec3').replace('float4', 'vec4')
+    glsl = (native_background + beams_common + spectrum_common + body).replace('atan2(', 'atan(').replace('float2', 'vec2').replace('float3', 'vec3').replace('float4', 'vec4')
     emit(f"android/app/src/main/shaders/{effect['id']}.frag", '''#version 450
 #define FX_PIXEL_Y_DOWN 0
 layout(push_constant) uniform Params { vec2 resolution; float time; float intensity; vec4 audio; vec4 motion; vec4 background; } u;
@@ -86,15 +92,25 @@ layout(location=0) out vec4 outColor;
 ''' + glsl + '''
 void main() {
  vec3 color=renderEffect(gl_FragCoord.xy,u.resolution,u.time,u.intensity,u.audio,u.motion);
- if(u.background.x>0.5) color=fxOverBackground(color,fxBackgroundColor(gl_FragCoord.xy,u.resolution,vec2(bgPixels[0],bgPixels[1])));
+ if(u.background.x>0.5) {
+  vec2 imageSize=vec2(bgPixels[0],bgPixels[1]);
+  vec3 background=fxBackgroundColor(gl_FragCoord.xy,u.resolution,imageSize);
+  color=fxOverBackground(color,background);
+ }
  if(u.motion.z>0.5 && FX_CENTER_SPECTRUM!=0) color=fxSpectrumOverlay(color,gl_FragCoord.xy,u.resolution,spectrum[32+fxSpectrumIndex(gl_FragCoord.xy,u.resolution)]);
+ if(u.background.x>0.5) color=fxCyberBeams(color,gl_FragCoord.xy,u.resolution,vec2(bgPixels[0],bgPixels[1]),u.time,u.intensity,u.audio,u.motion);
  outColor=vec4(color,1);
 }
 ''')
-    hlsl = hlsl_header + (native_background + spectrum_common + body).replace('fract(', 'frac(').replace('mix(', 'lerp(') + '''
+    hlsl = hlsl_header + (native_background + beams_common + spectrum_common + body).replace('fract(', 'frac(').replace('mix(', 'lerp(') + '''
 float4 PSMain(VertexOut v) : SV_TARGET {
  float3 color=renderEffect(v.position.xy,resolution,time,intensity,float4(0.0,0.0,0.0,0.0),float4(0.0,0.0,0.0,0.0));
- if(background.x>0.5) color=fxOverBackground(color,fxBackgroundColor(v.position.xy,resolution,float2(bgPixels[0],bgPixels[1])));
+ if(background.x>0.5) {
+  float2 imageSize=float2(bgPixels[0],bgPixels[1]);
+  float3 backdrop=fxBackgroundColor(v.position.xy,resolution,imageSize);
+  color=fxOverBackground(color,backdrop);
+ }
+ if(background.x>0.5) color=fxCyberBeams(color,v.position.xy,resolution,float2(bgPixels[0],bgPixels[1]),time,intensity,float4(0.0,0.0,0.0,0.0),float4(0.0,0.0,0.0,0.0));
  return float4(color,1);
 }
 '''
@@ -150,7 +166,9 @@ for path, content in outputs.items():
             stale.append(str(path.relative_to(ROOT)))
     else:
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(content)
+        # Keep unchanged inputs stable while native compilers or verification read them.
+        if not path.exists() or path.read_text() != content:
+            path.write_text(content)
 if stale:
     sys.exit('Generated files are stale:\n' + '\n'.join(stale))
 print(f'{"Verified" if checking else "Generated"} {len(effects)} independent effects for Metal / Vulkan / D3D12 and native catalogs.')
