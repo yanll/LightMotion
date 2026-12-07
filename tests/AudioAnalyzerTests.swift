@@ -56,8 +56,8 @@ struct AudioAnalyzerTests {
         testStereoBuffer()
         testRingLightResponse()
         testRingLightBalance()
-        require(MemoryLayout<RenderUniforms>.stride == 48, "Metal uniform ABI must be exactly 48 bytes")
-        print("PASS: frequency bands at 44.1/48/96 kHz; 32-band spectrum; kick onset detection; sustained tone; silence release; invalid PCM; anti-phase stereo; 48-byte Metal ABI")
+        require(MemoryLayout<RenderUniforms>.stride == 64, "Metal uniform ABI must be exactly 64 bytes")
+        print("PASS: frequency bands at 44.1/48/96 kHz; 32-band spectrum; kick onset detection; sustained tone; silence release; invalid PCM; anti-phase stereo; 64-byte Metal ABI")
     }
     static func testRingLightResponse() {
         for fps in [30, 60, 120] {

@@ -8,6 +8,7 @@
 #include <string>
 #include <algorithm>
 #include <limits>
+#include <cstring>
 
 #include "effects.generated.h"
 
@@ -34,6 +35,11 @@ struct VulkanRenderer {
     VkExtent2D extent{};
     VkRenderPass pass = VK_NULL_HANDLE;
     VkPipelineLayout layout = VK_NULL_HANDLE;
+    VkBuffer backgroundBuffer = VK_NULL_HANDLE;
+    VkDeviceMemory backgroundMemory = VK_NULL_HANDLE;
+    VkDescriptorSetLayout backgroundLayout = VK_NULL_HANDLE;
+    VkDescriptorPool backgroundPool = VK_NULL_HANDLE;
+    VkDescriptorSet backgroundSet = VK_NULL_HANDLE;
     std::array<VkPipeline,kFragmentAssets.size()> pipelines{};
     std::vector<VkImageView> views;
     std::vector<VkFramebuffer> buffers;
@@ -67,9 +73,10 @@ struct VulkanRenderer {
         const char* devext=VK_KHR_SWAPCHAIN_EXTENSION_NAME;
         VkDeviceCreateInfo dci{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};dci.queueCreateInfoCount=1;dci.pQueueCreateInfos=&qci;dci.enabledExtensionCount=1;dci.ppEnabledExtensionNames=&devext;
         check(vkCreateDevice(gpu,&dci,nullptr,&device),"Create device");vkGetDeviceQueue(device,queueFamily,0,&queue);
-        // resolution, time, intensity, four audio levels and four motion values.
-        VkPushConstantRange range{VK_SHADER_STAGE_FRAGMENT_BIT,0,48};
-        VkPipelineLayoutCreateInfo lci{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};lci.pushConstantRangeCount=1;lci.pPushConstantRanges=&range;
+        createBackground();
+        // Resolution/time/intensity, audio, motion and background toggle: 64 bytes.
+        VkPushConstantRange range{VK_SHADER_STAGE_FRAGMENT_BIT,0,64};
+        VkPipelineLayoutCreateInfo lci{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};lci.setLayoutCount=1;lci.pSetLayouts=&backgroundLayout;lci.pushConstantRangeCount=1;lci.pPushConstantRanges=&range;
         check(vkCreatePipelineLayout(device,&lci,nullptr,&layout),"Pipeline layout");
         for(auto& frame:frames) {
             VkCommandPoolCreateInfo pci{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};pci.flags=VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;pci.queueFamilyIndex=queueFamily;
@@ -80,6 +87,38 @@ struct VulkanRenderer {
             VkFenceCreateInfo fci{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};fci.flags=VK_FENCE_CREATE_SIGNALED_BIT;check(vkCreateFence(device,&fci,nullptr,&frame.fence),"Frame fence");
         }
         createSwapchain();
+    }
+    void createBackground() {
+        AAsset* asset=AAssetManager_open(assets,"bg.rgba",AASSET_MODE_BUFFER);
+        if(!asset)throw std::runtime_error("Missing background asset");
+        const size_t size=AAsset_getLength(asset);
+        std::vector<uint32_t> pixels((size+3)/4);
+        auto read=AAsset_read(asset,pixels.data(),size);AAsset_close(asset);
+        if(read!=static_cast<int>(size)||size<8||size!=8ull+uint64_t(pixels[0])*pixels[1]*4)throw std::runtime_error("Invalid background asset");
+        VkBufferCreateInfo buffer{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};buffer.size=size;buffer.usage=VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+        check(vkCreateBuffer(device,&buffer,nullptr,&backgroundBuffer),"Background buffer");
+        VkMemoryRequirements requirements;vkGetBufferMemoryRequirements(device,backgroundBuffer,&requirements);
+        VkPhysicalDeviceMemoryProperties properties;vkGetPhysicalDeviceMemoryProperties(gpu,&properties);
+        uint32_t type=UINT32_MAX;
+        for(uint32_t i=0;i<properties.memoryTypeCount;++i)if((requirements.memoryTypeBits&(1u<<i))&&
+            (properties.memoryTypes[i].propertyFlags&(VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT))==(VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)){type=i;break;}
+        if(type==UINT32_MAX)throw std::runtime_error("No background buffer memory");
+        VkMemoryAllocateInfo allocation{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};allocation.allocationSize=requirements.size;allocation.memoryTypeIndex=type;
+        check(vkAllocateMemory(device,&allocation,nullptr,&backgroundMemory),"Background memory");
+        check(vkBindBufferMemory(device,backgroundBuffer,backgroundMemory,0),"Bind background memory");
+        void* mapped=nullptr;check(vkMapMemory(device,backgroundMemory,0,size,0,&mapped),"Map background memory");
+        std::memcpy(mapped,pixels.data(),size);vkUnmapMemory(device,backgroundMemory);
+        VkDescriptorSetLayoutBinding binding{};binding.binding=0;binding.descriptorType=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;binding.descriptorCount=1;binding.stageFlags=VK_SHADER_STAGE_FRAGMENT_BIT;
+        VkDescriptorSetLayoutCreateInfo layoutInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};layoutInfo.bindingCount=1;layoutInfo.pBindings=&binding;
+        check(vkCreateDescriptorSetLayout(device,&layoutInfo,nullptr,&backgroundLayout),"Background descriptor layout");
+        VkDescriptorPoolSize poolSize{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,1};
+        VkDescriptorPoolCreateInfo pool{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};pool.maxSets=1;pool.poolSizeCount=1;pool.pPoolSizes=&poolSize;
+        check(vkCreateDescriptorPool(device,&pool,nullptr,&backgroundPool),"Background descriptor pool");
+        VkDescriptorSetAllocateInfo set{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};set.descriptorPool=backgroundPool;set.descriptorSetCount=1;set.pSetLayouts=&backgroundLayout;
+        check(vkAllocateDescriptorSets(device,&set,&backgroundSet),"Background descriptor set");
+        VkDescriptorBufferInfo info{backgroundBuffer,0,size};
+        VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};write.dstSet=backgroundSet;write.dstBinding=0;write.descriptorCount=1;write.descriptorType=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;write.pBufferInfo=&info;
+        vkUpdateDescriptorSets(device,1,&write,0,nullptr);
     }
     VkShaderModule shader(const char* file) {
         AAsset* asset=AAssetManager_open(assets,file,AASSET_MODE_BUFFER);
@@ -157,7 +196,7 @@ struct VulkanRenderer {
         if(swapchain)vkDestroySwapchainKHR(device,swapchain,nullptr);swapchain=VK_NULL_HANDLE;
     }
     void resize() {check(vkDeviceWaitIdle(device),"Resize wait");clearSwapchain();createSwapchain();}
-    bool draw(float time,float intensity,size_t effectIndex,const float* audio,const float* motion) {
+    bool draw(float time,float intensity,size_t effectIndex,const float* audio,const float* motion,bool backgroundEnabled) {
         if(!swapchain){resize();if(!swapchain)return true;}
         createPipeline(effectIndex);
         auto& frame=frames[frameIndex];
@@ -171,8 +210,9 @@ struct VulkanRenderer {
         VkRenderPassBeginInfo rp{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};rp.renderPass=pass;rp.framebuffer=buffers[image];rp.renderArea.extent=extent;
         vkCmdBeginRenderPass(frame.command,&rp,VK_SUBPASS_CONTENTS_INLINE);vkCmdBindPipeline(frame.command,VK_PIPELINE_BIND_POINT_GRAPHICS,pipelines[effectIndex]);
         VkViewport viewport{0,0,float(extent.width),float(extent.height),0,1};VkRect2D scissor{{0,0},extent};vkCmdSetViewport(frame.command,0,1,&viewport);vkCmdSetScissor(frame.command,0,1,&scissor);
-        float params[12]={float(extent.width),float(extent.height),time,intensity,
-            audio[0],audio[1],audio[2],audio[3],motion[0],motion[1],motion[2],motion[3]};
+        vkCmdBindDescriptorSets(frame.command,VK_PIPELINE_BIND_POINT_GRAPHICS,layout,0,1,&backgroundSet,0,nullptr);
+        float params[16]={float(extent.width),float(extent.height),time,intensity,
+            audio[0],audio[1],audio[2],audio[3],motion[0],motion[1],motion[2],motion[3],backgroundEnabled?1.0f:0.0f,0,0,0};
         vkCmdPushConstants(frame.command,layout,VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof(params),params);vkCmdDraw(frame.command,3,1,0,0);vkCmdEndRenderPass(frame.command);check(vkEndCommandBuffer(frame.command),"End frame");
         VkPipelineStageFlags wait=VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
         VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};submit.waitSemaphoreCount=1;submit.pWaitSemaphores=&frame.acquired;submit.pWaitDstStageMask=&wait;submit.commandBufferCount=1;submit.pCommandBuffers=&frame.command;submit.signalSemaphoreCount=1;submit.pSignalSemaphores=&presentReady[image];
@@ -187,6 +227,10 @@ struct VulkanRenderer {
             vkDeviceWaitIdle(device);clearSwapchain();
             for(auto& f:frames){if(f.pool)vkDestroyCommandPool(device,f.pool,nullptr);if(f.acquired)vkDestroySemaphore(device,f.acquired,nullptr);if(f.fence)vkDestroyFence(device,f.fence,nullptr);}
             if(layout)vkDestroyPipelineLayout(device,layout,nullptr);
+            if(backgroundPool)vkDestroyDescriptorPool(device,backgroundPool,nullptr);
+            if(backgroundLayout)vkDestroyDescriptorSetLayout(device,backgroundLayout,nullptr);
+            if(backgroundBuffer)vkDestroyBuffer(device,backgroundBuffer,nullptr);
+            if(backgroundMemory)vkFreeMemory(device,backgroundMemory,nullptr);
             vkDestroyDevice(device,nullptr);device=VK_NULL_HANDLE;
         }
         if(surface)vkDestroySurfaceKHR(instance,surface,nullptr);

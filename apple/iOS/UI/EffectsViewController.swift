@@ -9,6 +9,7 @@ final class EffectsViewController: UIViewController {
     private let effectPicker = UISegmentedControl(items: EffectDefinition.all.map(\.name))
     private let intensitySlider = UISlider()
     private let audioButton = UIButton(type: .system)
+    private let backgroundSwitch = UISwitch()
     private let audioStatus = UILabel()
     private let sensitivitySlider = UISlider()
     private var audioCapture: (any AudioSignalCapture)?
@@ -77,7 +78,17 @@ final class EffectsViewController: UIViewController {
         audioButton.translatesAutoresizingMaskIntoConstraints = false
         audioButton.addTarget(self, action: #selector(audioChanged), for: .touchUpInside)
         updateAudioButton(false)
-        view.addSubview(audioButton)
+        let audioLabel = UILabel()
+        audioLabel.text = "音乐律动"; audioLabel.textColor = .white
+        let audioRow = UIStackView(arrangedSubviews: [audioLabel, audioButton])
+        audioRow.axis = .horizontal; audioRow.alignment = .center; audioRow.spacing = 12
+        backgroundSwitch.isOn = renderer.backgroundEnabled
+        backgroundSwitch.accessibilityLabel = "显示背景"
+        backgroundSwitch.addTarget(self, action: #selector(backgroundChanged), for: .valueChanged)
+        let backgroundLabel = UILabel()
+        backgroundLabel.text = "显示背景"; backgroundLabel.textColor = .white
+        let backgroundRow = UIStackView(arrangedSubviews: [backgroundLabel, backgroundSwitch])
+        backgroundRow.axis = .horizontal; backgroundRow.alignment = .center; backgroundRow.spacing = 12
         audioStatus.font = .systemFont(ofSize: 11)
         audioStatus.textColor = UIColor(white: 0.8, alpha: 1)
         audioStatus.numberOfLines = 0
@@ -97,7 +108,7 @@ final class EffectsViewController: UIViewController {
         sensitivityLabel.font = .systemFont(ofSize: 12)
         let sensitivityRow = UIStackView(arrangedSubviews: [sensitivityLabel, sensitivitySlider])
         sensitivityRow.axis = .horizontal; sensitivityRow.alignment = .center; sensitivityRow.spacing = 12
-        let stack = UIStackView(arrangedSubviews: [heading, effectPicker, sliderRow, audioStatus, sensitivityRow])
+        let stack = UIStackView(arrangedSubviews: [heading, effectPicker, backgroundRow, sliderRow, audioRow, audioStatus, sensitivityRow])
         stack.axis = .vertical; stack.alignment = .fill; stack.spacing = 14
         stack.translatesAutoresizingMaskIntoConstraints = false
         settingsPanel.addSubview(stack)
@@ -108,8 +119,6 @@ final class EffectsViewController: UIViewController {
             settingsButton.bottomAnchor.constraint(equalTo: safe.bottomAnchor, constant: -14),
             settingsButton.widthAnchor.constraint(equalToConstant: 44),
             settingsButton.heightAnchor.constraint(equalToConstant: 44),
-            audioButton.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            audioButton.bottomAnchor.constraint(equalTo: settingsButton.bottomAnchor),
             audioButton.widthAnchor.constraint(equalToConstant: 44),
             audioButton.heightAnchor.constraint(equalToConstant: 44),
             settingsPanel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
@@ -122,6 +131,7 @@ final class EffectsViewController: UIViewController {
         ])
     }
 
+    @objc private func backgroundChanged() { renderer.backgroundEnabled = backgroundSwitch.isOn }
     @objc private func toggleSettings() { settingsPanel.isHidden.toggle() }
     @objc private func strengthChanged() {
         renderer.intensity = intensitySlider.value

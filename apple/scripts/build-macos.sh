@@ -12,7 +12,8 @@ done
 cp "$BUILD/Luma-arm64" "$APP/Contents/MacOS/Luma"
 cp "$BASE/macOS/Info.plist" "$APP/Contents/Info.plist"
 cp "$BASE/Resources/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
-mkdir -p "$APP/Contents/Resources/Effects"
+mkdir -p "$APP/Contents/Resources/Effects" "$APP/Contents/Resources/Background"
+cp "$BASE/Resources/Background/bg.rgba" "$APP/Contents/Resources/Background/"
 rm -f "$APP/Contents/Resources/Effects/"*.metal
 cp "$BASE/Resources/Effects/"*.metal "$APP/Contents/Resources/Effects/"
 rm -f "$APP/Contents/Resources/Orb.metal"

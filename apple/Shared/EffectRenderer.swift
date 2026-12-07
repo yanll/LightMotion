@@ -7,6 +7,7 @@ struct RenderUniforms {
     var intensity: Float
     var audio = SIMD4<Float>.zero
     var motion = SIMD4<Float>.zero
+    var background = SIMD4<Float>.zero
 }
 
 // Track each band's local loudness so sustained music leaves headroom for its accents.
@@ -60,6 +61,8 @@ final class EffectRenderer: NSObject, MTKViewDelegate {
     private let inflight = DispatchSemaphore(value: 3)
     private var lastTick: CFTimeInterval = CACurrentMediaTime()
     private var elapsed: Float = 0
+    private let backgroundPixels: MTLBuffer
+    var backgroundEnabled = true
     var intensity: Float = 1
     var audioFeatures = AudioFeatures.silent
     var audioEnabled = false
@@ -76,6 +79,13 @@ final class EffectRenderer: NSObject, MTKViewDelegate {
         guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue() else {
             throw NSError(domain: "Luma", code: 1, userInfo: [NSLocalizedDescriptionKey: "设备不支持 Metal"])
         }
+        let imageURL = Bundle.main.url(forResource: "bg", withExtension: "rgba", subdirectory: "Background")
+        let imageData = try imageURL.map { try Data(contentsOf: $0) } ?? Data(repeating: 0, count: 8)
+        guard let background = imageData.withUnsafeBytes({ device.makeBuffer(bytes: $0.baseAddress!, length: $0.count, options: .storageModeShared) }) else {
+            throw NSError(domain: "Luma", code: 2, userInfo: [NSLocalizedDescriptionKey: "无法载入背景"])
+        }
+        self.backgroundPixels = background
+        self.backgroundEnabled = imageURL != nil
         self.device = device
         self.queue = queue
         view.device = device
@@ -128,8 +138,10 @@ final class EffectRenderer: NSObject, MTKViewDelegate {
         lastTick = now
         updateAudio(delta: dt)
         var params = RenderUniforms(resolution: SIMD2(Float(drawable.texture.width), Float(drawable.texture.height)), time: elapsed, intensity: intensity)
+        params.background.x = backgroundEnabled ? 1 : 0
         params.audio = audioLevels
         params.motion = SIMD4(audioBeat, audioDrive, audioEnabled ? 1 : 0, 0)
+        encoder.setFragmentBuffer(backgroundPixels, offset: 0, index: 2)
         encoder.setRenderPipelineState(pipeline)
         encoder.setFragmentBytes(&params, length: MemoryLayout<RenderUniforms>.stride, index: 0)
         spectrum.withUnsafeBytes { encoder.setFragmentBytes($0.baseAddress!, length: $0.count, index: 1) }
@@ -187,8 +199,10 @@ final class EffectRenderer: NSObject, MTKViewDelegate {
         let cmd = queue.makeCommandBuffer()!
         let encoder = cmd.makeRenderCommandEncoder(descriptor: pass)!
         var u = RenderUniforms(resolution: SIMD2(Float(width),Float(height)), time: time, intensity: intensity)
+        u.background.x = backgroundEnabled ? 1 : 0
         u.audio = audioLevels
         u.motion = SIMD4(audioBeat, audioDrive, audioEnabled ? 1 : 0, 0)
+        encoder.setFragmentBuffer(backgroundPixels, offset: 0, index: 2)
         encoder.setRenderPipelineState(pipeline)
         encoder.setFragmentBytes(&u, length: MemoryLayout<RenderUniforms>.stride,index: 0)
         spectrum.withUnsafeBytes { encoder.setFragmentBytes($0.baseAddress!, length: $0.count, index: 1) }

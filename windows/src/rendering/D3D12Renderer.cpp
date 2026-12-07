@@ -9,6 +9,7 @@
 #include <stdexcept>
 #include <string>
 #include <algorithm>
+#include <cstring>
 using Microsoft::WRL::ComPtr;
 static void check(HRESULT h,const char* what) {if(FAILED(h))throw std::runtime_error(std::string(what)+" (HRESULT "+std::to_string(static_cast<unsigned>(h))+")");}
 struct Frame {ComPtr<ID3D12CommandAllocator> allocator;ComPtr<ID3D12Resource> target;UINT64 fence=0;};
@@ -19,6 +20,7 @@ struct D3D12Renderer::Impl {
     ComPtr<ID3D12DescriptorHeap> rtvHeap;
     ComPtr<ID3D12GraphicsCommandList> commands;
     ComPtr<ID3D12RootSignature> root;
+    ComPtr<ID3D12Resource> backgroundPixels;
     ComPtr<ID3D12PipelineState> pipeline;
     std::array<ComPtr<ID3D12PipelineState>,kEffects.size()> pipelines;
     ComPtr<ID3D12Fence> fence;
@@ -53,9 +55,20 @@ public:
         check(swap->SetMaximumFrameLatency(1),"Frame latency");latency=swap->GetFrameLatencyWaitableObject();
         D3D12_DESCRIPTOR_HEAP_DESC heap{};heap.Type=D3D12_DESCRIPTOR_HEAP_TYPE_RTV;heap.NumDescriptors=2;check(device->CreateDescriptorHeap(&heap,IID_PPV_ARGS(&rtvHeap)),"RTV heap");stride=device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);targets();
         for(auto& f:frames)check(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,IID_PPV_ARGS(&f.allocator)),"Command allocator");
-        D3D12_ROOT_PARAMETER param{};param.ParameterType=D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;param.Constants.Num32BitValues=4;param.Constants.ShaderRegister=0;param.ShaderVisibility=D3D12_SHADER_VISIBILITY_PIXEL;
-        D3D12_ROOT_SIGNATURE_DESC rs{};rs.NumParameters=1;rs.pParameters=&param;rs.Flags=D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
+        D3D12_ROOT_PARAMETER params[2]{};
+        params[0].ParameterType=D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;params[0].Constants.Num32BitValues=8;params[0].Constants.ShaderRegister=0;params[0].ShaderVisibility=D3D12_SHADER_VISIBILITY_PIXEL;
+        params[1].ParameterType=D3D12_ROOT_PARAMETER_TYPE_SRV;params[1].Descriptor.ShaderRegister=0;params[1].ShaderVisibility=D3D12_SHADER_VISIBILITY_PIXEL;
+        D3D12_ROOT_SIGNATURE_DESC rs{};rs.NumParameters=2;rs.pParameters=params;rs.Flags=D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
         ComPtr<ID3DBlob> serialized,error;check(D3D12SerializeRootSignature(&rs,D3D_ROOT_SIGNATURE_VERSION_1,&serialized,&error),"Root signature serialization");check(device->CreateRootSignature(0,serialized->GetBufferPointer(),serialized->GetBufferSize(),IID_PPV_ARGS(&root)),"Root signature");
+        const auto module=GetModuleHandleW(nullptr);auto resource=FindResourceW(module,MAKEINTRESOURCEW(102),MAKEINTRESOURCEW(10));
+        if(!resource)throw std::runtime_error("Missing background resource");
+        const auto size=SizeofResource(module,resource);const auto pixels=static_cast<const UINT*>(LockResource(LoadResource(module,resource)));
+        if(!pixels||size<8||size!=8ull+UINT64(pixels[0])*pixels[1]*4)throw std::runtime_error("Invalid background resource");
+        D3D12_HEAP_PROPERTIES memory{};memory.Type=D3D12_HEAP_TYPE_UPLOAD;
+        D3D12_RESOURCE_DESC buffer{};buffer.Dimension=D3D12_RESOURCE_DIMENSION_BUFFER;buffer.Width=size;buffer.Height=1;buffer.DepthOrArraySize=1;buffer.MipLevels=1;buffer.SampleDesc.Count=1;buffer.Layout=D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+        check(device->CreateCommittedResource(&memory,D3D12_HEAP_FLAG_NONE,&buffer,D3D12_RESOURCE_STATE_GENERIC_READ,nullptr,IID_PPV_ARGS(&backgroundPixels)),"Background buffer");
+        void* mapped=nullptr;D3D12_RANGE empty{0,0};check(backgroundPixels->Map(0,&empty,&mapped),"Map background buffer");
+        std::memcpy(mapped,pixels,size);backgroundPixels->Unmap(0,nullptr);
         selectEffect(0);
         check(device->CreateCommandList(0,D3D12_COMMAND_LIST_TYPE_DIRECT,frames[0].allocator.Get(),pipeline.Get(),IID_PPV_ARGS(&commands)),"Command list");check(commands->Close(),"Close list");
         check(device->CreateFence(0,D3D12_FENCE_FLAG_NONE,IID_PPV_ARGS(&fence)),"Fence");fenceEvent=CreateEvent(nullptr,FALSE,FALSE,nullptr);if(!fenceEvent)throw std::runtime_error("CreateEvent failed");
@@ -83,10 +96,11 @@ public:
         for(auto& f:frames){f.target.Reset();f.fence=0;}
         width=w;height=h;check(swap->ResizeBuffers(2,w,h,DXGI_FORMAT_R8G8B8A8_UNORM,DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT),"Resize buffers");targets();
     }
-    void draw(float time,float intensity) {
+    void draw(float time,float intensity,bool backgroundEnabled) {
         UINT index=swap->GetCurrentBackBufferIndex();auto& f=frames[index];wait(f.fence);
         check(f.allocator->Reset(),"Reset allocator");check(commands->Reset(f.allocator.Get(),pipeline.Get()),"Reset commands");commands->SetGraphicsRootSignature(root.Get());
-        float params[]={float(width),float(height),time,intensity};commands->SetGraphicsRoot32BitConstants(0,4,params,0);
+        float params[]={float(width),float(height),time,intensity,backgroundEnabled?1.0f:0.0f,0,0,0};commands->SetGraphicsRoot32BitConstants(0,8,params,0);
+        commands->SetGraphicsRootShaderResourceView(1,backgroundPixels->GetGPUVirtualAddress());
         D3D12_VIEWPORT vp{0,0,float(width),float(height),0,1};D3D12_RECT scissor{0,0,LONG(width),LONG(height)};commands->RSSetViewports(1,&vp);commands->RSSetScissorRects(1,&scissor);
         D3D12_RESOURCE_BARRIER barrier{};barrier.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;barrier.Transition.pResource=f.target.Get();barrier.Transition.StateBefore=D3D12_RESOURCE_STATE_PRESENT;barrier.Transition.StateAfter=D3D12_RESOURCE_STATE_RENDER_TARGET;barrier.Transition.Subresource=D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
         commands->ResourceBarrier(1,&barrier);auto rtv=rtvHeap->GetCPUDescriptorHandleForHeapStart();rtv.ptr+=index*stride;commands->OMSetRenderTargets(1,&rtv,FALSE,nullptr);commands->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);commands->DrawInstanced(3,1,0,0);
@@ -100,5 +114,5 @@ D3D12Renderer::~D3D12Renderer() = default;
 HANDLE D3D12Renderer::frameReady() const { return impl->frameReady(); }
 void D3D12Renderer::init(HWND hwnd, UINT w, UINT h) { impl->init(hwnd,w,h); }
 void D3D12Renderer::resize(UINT w, UINT h) { impl->resize(w,h); }
-void D3D12Renderer::draw(float time, float intensity) { impl->draw(time,intensity); }
+void D3D12Renderer::draw(float time, float intensity, bool backgroundEnabled) { impl->draw(time,intensity,backgroundEnabled); }
 void D3D12Renderer::selectEffect(size_t index) { impl->selectEffect(index); }

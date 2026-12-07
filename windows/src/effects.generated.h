@@ -4,11 +4,31 @@
 #include <cstddef>
 struct EffectDefinition { const char* id; const wchar_t* name; const wchar_t* description; const char* source; size_t sourceSize; };
 static const char kEffectSource0[] = R"LUMA(#define FX_PIXEL_Y_DOWN 1
-cbuffer Params : register(b0) { float2 resolution; float time; float intensity; };
+cbuffer Params : register(b0) { float2 resolution; float time; float intensity; float4 background; };
+StructuredBuffer<uint> bgPixels : register(t0);
 struct VertexOut { float4 position : SV_POSITION; };
 VertexOut VSMain(uint id : SV_VertexID) {
  float2 p[3]={float2(-1,-1),float2(-1,3),float2(3,-1)};
  VertexOut o; o.position=float4(p[id],0,1); return o;
+}
+float3 fxBackgroundPixel(int x,int y) {
+ uint rgba=bgPixels[2+y*bgPixels[0]+x];
+ return float3(float(rgba&255u),float((rgba>>8)&255u),float((rgba>>16)&255u))/255.0;
+}
+// Center-cropped aspect fill, sampled from the same lossless PNG pixels on every platform.
+float3 fxBackgroundColor(float2 pixel, float2 size, float2 imageSize) {
+    float scale=max(size.x/imageSize.x,size.y/imageSize.y);
+    float2 source=clamp((pixel-size*0.5)/scale+imageSize*0.5-0.5,float2(0.0),imageSize-1.0);
+    float2 low=floor(source);
+    float2 high=min(low+1.0,imageSize-1.0);
+    float2 blend=frac(source);
+    float3 top=mix(fxBackgroundPixel(int(low.x),int(low.y)),fxBackgroundPixel(int(high.x),int(low.y)),blend.x);
+    float3 bottom=mix(fxBackgroundPixel(int(low.x),int(high.y)),fxBackgroundPixel(int(high.x),int(high.y)),blend.x);
+    return mix(top,bottom,blend.y);
+}
+float3 fxOverBackground(float3 effect, float3 background) {
+    // Screen blending leaves the original image visible through black regions and preserves bright ring lines.
+    return 1.0-(1.0-effect)*(1.0-background);
 }
 float fxHash(float2 p) {
     return frac(sin(dot(p,float2(127.1,311.7)))*43758.5453);
@@ -69,13 +89,13 @@ float3 renderEffect(float2 pixel, float2 size, float time, float intensity, floa
         float luminance=dot(color,float3(0.2126,0.7152,0.0722));
         color*=0.72/max(luminance,0.001);
 
-        float core=exp(-pow(d/(0.00055+aa*0.7),2.0));
-        float filament=exp(-d/(0.0011+aa*0.8));
-        float tightGlow=exp(-d/0.0045);
+        float core=exp(-pow(d/(0.00040+aa*0.6),2.0));
+        float filament=exp(-d/(0.0008+aa*0.65));
+        float tightGlow=exp(-d/0.0034);
         float energy=intensity*(0.94+0.06*(0.5+0.5*sin(t*1.05)));
         // Silence adds no scatter; music opens both its reach and brightness without changing the line core.
         // Inner scatter has one third of the outward reach, leaving most of the center dark.
-        float scatterWidth=0.002+(radialOffset<0.0?0.016:0.048)*pulse;
+        float scatterWidth=0.001+(radialOffset<0.0?0.008:0.024)*pulse;
         float scatteredGlow=exp(-d/scatterWidth)*1.5*pow(pulse,1.15);
         col+=color*(core*1.65+filament*1.10+tightGlow*0.18)*energy;
         scatter+=color*scatteredGlow*energy;
@@ -86,7 +106,7 @@ float3 renderEffect(float2 pixel, float2 size, float time, float intensity, floa
     // Bound the combined bloom in linear light, preserving its hue and contrast with all three filaments.
     float scatterPeak=max(scatter.x,max(scatter.y,scatter.z));
     scatter*=0.65/(0.65+scatterPeak);
-    col+=scatter*smoothstep(0.160,0.215,r);
+    col+=scatter*smoothstep(0.190,0.220,r);
     float3 outputColor=pow(1.0-exp(-max(col,float3(0.0))),float3(0.4545));
     float2 pixelCell=floor(pixel);
     float noise=fxHash(pixelCell+float2(17.0,31.0))-fxHash(pixelCell+float2(113.0,71.0));
@@ -95,14 +115,38 @@ float3 renderEffect(float2 pixel, float2 size, float time, float intensity, floa
     return clamp(outputColor+noise*(ditherStrength/255.0),0.0,1.0);
 }
 
-float4 PSMain(VertexOut v) : SV_TARGET { return float4(renderEffect(v.position.xy,resolution,time,intensity,float4(0.0,0.0,0.0,0.0),float4(0.0,0.0,0.0,0.0)),1); }
+float4 PSMain(VertexOut v) : SV_TARGET {
+ float3 color=renderEffect(v.position.xy,resolution,time,intensity,float4(0.0,0.0,0.0,0.0),float4(0.0,0.0,0.0,0.0));
+ if(background.x>0.5) color=fxOverBackground(color,fxBackgroundColor(v.position.xy,resolution,float2(bgPixels[0],bgPixels[1])));
+ return float4(color,1);
+}
 )LUMA";
 static const char kEffectSource1[] = R"LUMA(#define FX_PIXEL_Y_DOWN 1
-cbuffer Params : register(b0) { float2 resolution; float time; float intensity; };
+cbuffer Params : register(b0) { float2 resolution; float time; float intensity; float4 background; };
+StructuredBuffer<uint> bgPixels : register(t0);
 struct VertexOut { float4 position : SV_POSITION; };
 VertexOut VSMain(uint id : SV_VertexID) {
  float2 p[3]={float2(-1,-1),float2(-1,3),float2(3,-1)};
  VertexOut o; o.position=float4(p[id],0,1); return o;
+}
+float3 fxBackgroundPixel(int x,int y) {
+ uint rgba=bgPixels[2+y*bgPixels[0]+x];
+ return float3(float(rgba&255u),float((rgba>>8)&255u),float((rgba>>16)&255u))/255.0;
+}
+// Center-cropped aspect fill, sampled from the same lossless PNG pixels on every platform.
+float3 fxBackgroundColor(float2 pixel, float2 size, float2 imageSize) {
+    float scale=max(size.x/imageSize.x,size.y/imageSize.y);
+    float2 source=clamp((pixel-size*0.5)/scale+imageSize*0.5-0.5,float2(0.0),imageSize-1.0);
+    float2 low=floor(source);
+    float2 high=min(low+1.0,imageSize-1.0);
+    float2 blend=frac(source);
+    float3 top=mix(fxBackgroundPixel(int(low.x),int(low.y)),fxBackgroundPixel(int(high.x),int(low.y)),blend.x);
+    float3 bottom=mix(fxBackgroundPixel(int(low.x),int(high.y)),fxBackgroundPixel(int(high.x),int(high.y)),blend.x);
+    return mix(top,bottom,blend.y);
+}
+float3 fxOverBackground(float3 effect, float3 background) {
+    // Screen blending leaves the original image visible through black regions and preserves bright ring lines.
+    return 1.0-(1.0-effect)*(1.0-background);
 }
 float fxHash(float2 p) {
     return frac(sin(dot(p,float2(127.1,311.7)))*43758.5453);
@@ -152,7 +196,11 @@ float3 renderEffect(float2 pixel, float2 size, float time, float intensity, floa
     return fxFinish(light);
 }
 
-float4 PSMain(VertexOut v) : SV_TARGET { return float4(renderEffect(v.position.xy,resolution,time,intensity,float4(0.0,0.0,0.0,0.0),float4(0.0,0.0,0.0,0.0)),1); }
+float4 PSMain(VertexOut v) : SV_TARGET {
+ float3 color=renderEffect(v.position.xy,resolution,time,intensity,float4(0.0,0.0,0.0,0.0),float4(0.0,0.0,0.0,0.0));
+ if(background.x>0.5) color=fxOverBackground(color,fxBackgroundColor(v.position.xy,resolution,float2(bgPixels[0],bgPixels[1])));
+ return float4(color,1);
+}
 )LUMA";
 static const std::array<EffectDefinition, 2> kEffects = {{
     {"breathing-ring", L"生命光环", L"三环交织旋转，散光随音乐收放", kEffectSource0, sizeof(kEffectSource0)-1},

@@ -12,7 +12,7 @@ public:
     D3D12Renderer& operator=(const D3D12Renderer&) = delete;
     void init(HWND window, UINT width, UINT height);
     void resize(UINT width, UINT height);
-    void draw(float time, float intensity);
+    void draw(float time, float intensity, bool backgroundEnabled);
     void selectEffect(size_t index);
     HANDLE frameReady() const;
 private:

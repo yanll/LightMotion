@@ -42,13 +42,13 @@ float3 renderEffect(float2 pixel, float2 size, float time, float intensity, floa
         float luminance=dot(color,float3(0.2126,0.7152,0.0722));
         color*=0.72/max(luminance,0.001);
 
-        float core=exp(-pow(d/(0.00055+aa*0.7),2.0));
-        float filament=exp(-d/(0.0011+aa*0.8));
-        float tightGlow=exp(-d/0.0045);
+        float core=exp(-pow(d/(0.00040+aa*0.6),2.0));
+        float filament=exp(-d/(0.0008+aa*0.65));
+        float tightGlow=exp(-d/0.0034);
         float energy=intensity*(0.94+0.06*(0.5+0.5*sin(t*1.05)));
         // Silence adds no scatter; music opens both its reach and brightness without changing the line core.
         // Inner scatter has one third of the outward reach, leaving most of the center dark.
-        float scatterWidth=0.002+(radialOffset<0.0?0.016:0.048)*pulse;
+        float scatterWidth=0.001+(radialOffset<0.0?0.008:0.024)*pulse;
         float scatteredGlow=exp(-d/scatterWidth)*1.5*pow(pulse,1.15);
         col+=color*(core*1.65+filament*1.10+tightGlow*0.18)*energy;
         scatter+=color*scatteredGlow*energy;
@@ -59,7 +59,7 @@ float3 renderEffect(float2 pixel, float2 size, float time, float intensity, floa
     // Bound the combined bloom in linear light, preserving its hue and contrast with all three filaments.
     float scatterPeak=max(scatter.x,max(scatter.y,scatter.z));
     scatter*=0.65/(0.65+scatterPeak);
-    col+=scatter*smoothstep(0.160,0.215,r);
+    col+=scatter*smoothstep(0.190,0.220,r);
     float3 outputColor=pow(1.0-exp(-max(col,float3(0.0))),float3(0.4545));
     float2 pixelCell=floor(pixel);
     float noise=fxHash(pixelCell+float2(17.0,31.0))-fxHash(pixelCell+float2(113.0,71.0));

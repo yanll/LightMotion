@@ -19,7 +19,7 @@ import studio.luma.breath.audio.AndroidPlaybackAudioCapture
 import studio.luma.breath.effects.EffectCatalog
 import studio.luma.breath.rendering.VulkanSurfaceRenderer
 
-/** Auto-playing canvas with settings at bottom left and a music toggle at bottom center. */
+/** Auto-playing canvas; background and music controls live in the settings popup. */
 class MainActivity : Activity() {
     private lateinit var renderer: VulkanSurfaceRenderer
     private lateinit var root: FrameLayout
@@ -27,7 +27,7 @@ class MainActivity : Activity() {
     private lateinit var settingsButton: ImageButton
     private var settingsPopup: PopupWindow? = null
     private lateinit var audioButton: ImageButton
-    private var audioMessage = "点击底部波形图标启用音乐律动"
+    private var audioMessage = "点击音乐律动图标启用系统音频"
     private var audioStatus: TextView? = null
     private var audioSource: AudioSignalSource? = null
     private var projection: MediaProjection? = null
@@ -75,9 +75,6 @@ class MainActivity : Activity() {
                 if (renderer.audioEnabled) stopAudioCapture("音频律动已关闭") else requestAudioCapture()
             }
         }
-        root.addView(audioButton, FrameLayout.LayoutParams(dp(48),dp(48),Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
-            bottomMargin = dp(16)
-        })
         updateAudioUi(false, audioMessage)
 
         if (Build.VERSION.SDK_INT >= 23) {
@@ -110,6 +107,17 @@ class MainActivity : Activity() {
             }
         }
         panel.addView(picker,LinearLayout.LayoutParams(-1,dp(44)).apply { bottomMargin=dp(8) })
+        panel.addView(CheckBox(this).apply {
+            text = "显示背景"; setTextColor(Color.WHITE)
+            isChecked = renderer.backgroundEnabled
+            setOnCheckedChangeListener { _, checked -> renderer.setBackgroundEnabled(checked) }
+        },LinearLayout.LayoutParams(-1,dp(44)))
+        (audioButton.parent as? ViewGroup)?.removeView(audioButton)
+        panel.addView(LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(TextView(this@MainActivity).apply { text = "音乐律动"; setTextColor(Color.WHITE) }, LinearLayout.LayoutParams(0,-2,1f))
+            addView(audioButton, LinearLayout.LayoutParams(dp(48),dp(48)))
+        }, LinearLayout.LayoutParams(-1,dp(48)))
         panel.addView(TextView(this).apply {
             text = audioMessage
             textSize = 11f

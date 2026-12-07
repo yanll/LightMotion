@@ -1,5 +1,6 @@
 import Metal
 import Foundation
+import AppKit
 
 @main
 struct MetalAudioTests {
@@ -9,6 +10,8 @@ struct MetalAudioTests {
             exit(77)
         }
         let root = URL(fileURLWithPath: CommandLine.arguments[1])
+        let backgroundData = try Data(contentsOf: root.appendingPathComponent("apple/Resources/Background/bg.rgba"))
+        let background = backgroundData.withUnsafeBytes { device.makeBuffer(bytes: $0.baseAddress!, length: $0.count, options: .storageModeShared)! }
         let shaders = try FileManager.default.contentsOfDirectory(at: root.appendingPathComponent("apple/Resources/Effects"), includingPropertiesForKeys: nil).filter { $0.pathExtension == "metal" }
         for url in shaders {
             let library = try device.makeLibrary(source: String(contentsOf: url, encoding: .utf8), options: nil)
@@ -22,6 +25,7 @@ struct MetalAudioTests {
             var innerLightPixels = [Int]()
             var outerBrightness = [UInt8]()
             let isRing = url.lastPathComponent == "BreathingRing.metal"
+            var silentPixels = [UInt8]()
             let strengths: [Float] = isRing ? [0, 0.35, 1] : [0, 1]
             for strength in strengths {
                 let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: 512, height: 512, mipmapped: false)
@@ -38,6 +42,7 @@ struct MetalAudioTests {
                 params.audio = SIMD4(repeating: strength * 1.35)
                 params.motion = SIMD4(strength, strength * 3, strength > 0 ? 1 : 0, 0)
                 let spectrum = (0..<32).map { i -> Float in strength * Float(0.4 + 0.35 * sin(Double(i) * 0.4)) }
+                encoder.setFragmentBuffer(background, offset: 0, index: 2)
                 encoder.setRenderPipelineState(pipeline)
                 encoder.setFragmentBytes(&params, length: MemoryLayout<RenderUniforms>.stride, index: 0)
                 spectrum.withUnsafeBytes { encoder.setFragmentBytes($0.baseAddress!, length: $0.count, index: 1) }
@@ -50,6 +55,14 @@ struct MetalAudioTests {
                 for value in pixels { hash = (hash ^ UInt64(value)) &* 1099511628211 }
                 precondition(pixels.enumerated().contains { $0.offset % 4 != 3 && $0.element > 100 }, "Render is blank: \(url.lastPathComponent)")
                 hashes.append(hash)
+                if strength == 0 { silentPixels = pixels }
+                if CommandLine.arguments.contains("--previews") && isRing {
+                    let bitmap = NSBitmapImageRep(bitmapDataPlanes:nil,pixelsWide:512,pixelsHigh:512,bitsPerSample:8,samplesPerPixel:4,hasAlpha:true,isPlanar:false,colorSpaceName:.deviceRGB,bytesPerRow:512*4,bitsPerPixel:32)!
+                    var rgba = pixels
+                    for i in stride(from:0,to:rgba.count,by:4) { rgba.swapAt(i,i+2) }
+                    rgba.withUnsafeBufferPointer { bitmap.bitmapData!.update(from:$0.baseAddress!,count:rgba.count) }
+                    try bitmap.representation(using:.png,properties:[:])!.write(to:URL(fileURLWithPath:"/private/tmp/luma-new-scatter-\(Int(strength*100)).png"))
+                }
                 if isRing {
                     var outerCount = 0
                     var innerCount = 0
@@ -59,10 +72,10 @@ struct MetalAudioTests {
                             let r = hypot((Float(x) + 0.5 - 256) / 512, (Float(y) + 0.5 - 256) / 512)
                             let offset = (y * 512 + x) * 4
                             let brightness = max(pixels[offset], max(pixels[offset + 1], pixels[offset + 2]))
-                            if r < 0.16 { precondition(brightness == 0, "Scatter must preserve the black center") }
-                            if r > 0.165 && r < 0.19 && brightness > 16 { innerCount += 1 }
-                            if r > 0.32 && brightness > 24 { outerCount += 1 }
-                            if r > 0.30 { outerPeak = max(outerPeak, brightness) }
+                            if r < 0.19 { precondition(brightness == 0, "Scatter must preserve the black center") }
+                            if r > 0.19 && r < 0.21 && brightness > 16 { innerCount += 1 }
+                            if r > 0.285 && brightness > 24 { outerCount += 1 }
+                            if r > 0.27 { outerPeak = max(outerPeak, brightness) }
                         }
                     }
                     outerLightPixels.append(outerCount)
@@ -72,12 +85,58 @@ struct MetalAudioTests {
             }
             precondition(hashes[0] != hashes[1], "Audio parameters must change the rendered effect")
             if isRing {
+                print("Ring metrics: \(outerLightPixels), \(innerLightPixels), \(outerBrightness)"); fflush(stdout)
                 precondition(outerLightPixels[0] == 0, "Silence must have no wide scatter")
                 precondition(outerLightPixels[2] > outerLightPixels[1] + 1000, "Strong music must visibly expand scattered light")
-                precondition(innerLightPixels[0] == 0 && innerLightPixels[2] > 500, "Audio scatter must reach a small part of the inner black rim")
+                precondition(innerLightPixels[0] == 0 && innerLightPixels[2] > 200, "Audio scatter must reach a small part of the inner black rim")
                 precondition(outerBrightness[2] > 160 && outerBrightness[2] < 200, "Bloom must remain visibly bright while leaving headroom for the three filaments at maximum light level")
                 print("PASS: ring scatter stays balanced at maximum light level, expands outside and gently inside, and preserves the black center (outer pixels: \(outerLightPixels), inner pixels: \(innerLightPixels), outer brightness: \(outerBrightness))")
             }
+            // The background toggle changes only compositing: black effect regions show the image;
+            // switching it off reproduces the original effect and its opaque black center.
+            let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.bgra8Unorm,width:512,height:512,mipmapped:false)
+            desc.storageMode = .shared; desc.usage = [.renderTarget]
+            let texture = device.makeTexture(descriptor:desc)!
+            let pass = MTLRenderPassDescriptor();pass.colorAttachments[0].texture = texture;pass.colorAttachments[0].storeAction = .store
+            let command = queue.makeCommandBuffer()!, encoder = command.makeRenderCommandEncoder(descriptor:pass)!
+            var params = RenderUniforms(resolution:SIMD2(512,512),time:2.4,intensity:isRing ? 1.8 : 1)
+            params.background.x = 1
+            encoder.setRenderPipelineState(pipeline)
+            encoder.setFragmentBytes(&params,length:MemoryLayout<RenderUniforms>.stride,index:0)
+            var zeros = [Float](repeating:0,count:32)
+            zeros.withUnsafeMutableBytes { encoder.setFragmentBytes($0.baseAddress!,length:$0.count,index:1) }
+            encoder.setFragmentBuffer(background,offset:0,index:2)
+            encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:3)
+            encoder.endEncoding();command.commit();command.waitUntilCompleted()
+            if let error = command.error { throw error }
+            var pixels = [UInt8](repeating:0,count:512*512*4)
+            texture.getBytes(&pixels,bytesPerRow:512*4,from:MTLRegionMake2D(0,0,512,512),mipmapLevel:0)
+            precondition(pixels != silentPixels,"Background toggle must change the composition")
+            precondition(zip(pixels,silentPixels).allSatisfy { Int($0.0)+1 >= Int($0.1) },"Background must preserve effect brightness")
+            // At the center the ring contributes zero; compare GPU sampling against the PNG's four center texels.
+            if isRing {
+                let bytes = [UInt8](backgroundData)
+                func word(_ offset:Int)->Int { Int(bytes[offset]) | Int(bytes[offset+1])<<8 | Int(bytes[offset+2])<<16 | Int(bytes[offset+3])<<24 }
+                let width = word(0), height = word(4)
+                let scale = max(512.0/Double(width),512.0/Double(height))
+                let sx = (256.5-256)/scale+Double(width)/2-0.5
+                let sy = (256.5-256)/scale+Double(height)/2-0.5
+                let x = Int(sx), y = Int(sy), fx = sx-Double(x), fy = sy-Double(y)
+                for channel in 0..<3 {
+                    func sample(_ dx:Int,_ dy:Int)->Double { Double(bytes[8+((y+dy)*width+x+dx)*4+channel]) }
+                    let top = sample(0,0)*(1-fx)+sample(1,0)*fx
+                    let bottom = sample(0,1)*(1-fx)+sample(1,1)*fx
+                    let expected = top*(1-fy)+bottom*fy
+                    precondition(abs(Double(pixels[(256*512+256)*4+2-channel])-expected)<2,"Background aspect-fill sampling must match source pixels")
+                }
+            }
+            if CommandLine.arguments.contains("--previews") && isRing {
+                let bitmap = NSBitmapImageRep(bitmapDataPlanes:nil,pixelsWide:512,pixelsHigh:512,bitsPerSample:8,samplesPerPixel:4,hasAlpha:true,isPlanar:false,colorSpaceName:.deviceRGB,bytesPerRow:512*4,bitsPerPixel:32)!
+                for i in stride(from:0,to:pixels.count,by:4) { pixels.swapAt(i,i+2) }
+                pixels.withUnsafeBufferPointer { bitmap.bitmapData!.update(from:$0.baseAddress!,count:pixels.count) }
+                try bitmap.representation(using:.png,properties:[:])!.write(to:URL(fileURLWithPath:"/private/tmp/luma-background.png"))
+            }
+            print("PASS: background toggle, aspect-fill sampling and additive light composition")
             print("PASS: \(url.lastPathComponent) compiled, rendered and reacted to audio uniforms")
         }
     }

@@ -8,10 +8,11 @@ final class EffectsWindowController: NSWindowController, NSWindowDelegate {
     private let audio = AudioReactiveController()
     private let settingsButton = NSButton(title: "", target: nil, action: nil)
     private let settingsPanel = NSView()
+    private let backgroundCheckbox = NSButton(checkboxWithTitle: "显示背景", target: nil, action: nil)
     private let effectPicker = NSPopUpButton(frame: .zero, pullsDown: false)
     private let intensitySlider = NSSlider(value: 1.8, minValue: 0.3, maxValue: 1.8, target: nil, action: nil)
     private let audioButton = NSButton(title: "", target: nil, action: nil)
-    private let audioStatus = NSTextField(wrappingLabelWithString: "点击底部波形图标启用音乐律动")
+    private let audioStatus = NSTextField(wrappingLabelWithString: "点击波形图标启用音乐律动")
     private let sensitivitySlider = NSSlider(value: 1.5, minValue: 0.5, maxValue: 2.5, target: nil, action: nil)
     private let spectrumMeter = SpectrumMeterView(frame: .zero)
 
@@ -85,7 +86,8 @@ final class EffectsWindowController: NSWindowController, NSWindowDelegate {
         audioButton.bezelStyle = .regularSquare
         audioButton.target = self; audioButton.action = #selector(toggleAudio)
         audioButton.translatesAutoresizingMaskIntoConstraints = false
-        content.addSubview(audioButton)
+        backgroundCheckbox.state = renderer.backgroundEnabled ? .on : .off
+        backgroundCheckbox.target = self; backgroundCheckbox.action = #selector(backgroundChanged)
         updateAudioButton(false)
         audioStatus.font = .systemFont(ofSize: 11)
         audioStatus.textColor = .secondaryLabelColor
@@ -94,7 +96,7 @@ final class EffectsWindowController: NSWindowController, NSWindowDelegate {
 
         let intensityRow = labeledRow("光强", intensitySlider)
         let sensitivityRow = labeledRow("音乐灵敏度", sensitivitySlider)
-        let stack = NSStackView(views: [heading, effectPicker, intensityRow, audioStatus, sensitivityRow, spectrumMeter])
+        let stack = NSStackView(views: [heading, effectPicker, backgroundCheckbox, intensityRow, labeledRow("音乐律动", audioButton), audioStatus, sensitivityRow, spectrumMeter])
         stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = 8
         stack.translatesAutoresizingMaskIntoConstraints = false
         settingsPanel.addSubview(stack)
@@ -102,17 +104,15 @@ final class EffectsWindowController: NSWindowController, NSWindowDelegate {
             settingsButton.leadingAnchor.constraint(equalTo:content.leadingAnchor,constant:18),
             settingsButton.bottomAnchor.constraint(equalTo:content.bottomAnchor,constant:-18),
             settingsButton.widthAnchor.constraint(equalToConstant:36),settingsButton.heightAnchor.constraint(equalToConstant:36),
-            audioButton.centerXAnchor.constraint(equalTo:content.centerXAnchor),
-            audioButton.bottomAnchor.constraint(equalTo:settingsButton.bottomAnchor),
             audioButton.widthAnchor.constraint(equalToConstant:36),audioButton.heightAnchor.constraint(equalToConstant:36),
             audioStatus.widthAnchor.constraint(equalToConstant:270),
             settingsPanel.leadingAnchor.constraint(equalTo:content.leadingAnchor,constant:16),
             settingsPanel.bottomAnchor.constraint(equalTo:settingsButton.topAnchor,constant:-10),
-            settingsPanel.widthAnchor.constraint(equalToConstant:300),settingsPanel.heightAnchor.constraint(equalToConstant:230),
+            settingsPanel.widthAnchor.constraint(equalToConstant:300),
             stack.leadingAnchor.constraint(equalTo:settingsPanel.leadingAnchor,constant:14),
             stack.trailingAnchor.constraint(equalTo:settingsPanel.trailingAnchor,constant:-14),
             stack.topAnchor.constraint(equalTo:settingsPanel.topAnchor,constant:12),
-            stack.bottomAnchor.constraint(lessThanOrEqualTo:settingsPanel.bottomAnchor,constant:-12),
+            stack.bottomAnchor.constraint(equalTo:settingsPanel.bottomAnchor,constant:-12),
             effectPicker.widthAnchor.constraint(equalToConstant:270),
             intensitySlider.widthAnchor.constraint(equalToConstant:190),
             sensitivitySlider.widthAnchor.constraint(equalToConstant:190),
@@ -139,6 +139,7 @@ final class EffectsWindowController: NSWindowController, NSWindowDelegate {
     }
     func snapshot(to url: URL) throws { try renderer.snapshot(to: url, time: 2.4) }
 
+    @objc private func backgroundChanged() { renderer.backgroundEnabled = backgroundCheckbox.state == .on }
     @objc private func toggleSettings() { settingsPanel.isHidden.toggle() }
     private func updateAudioButton(_ enabled: Bool) {
         audioButton.state = enabled ? .on : .off

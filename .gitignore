@@ -39,3 +39,8 @@ __pycache__/
 dist/
 ooutput/
 apple/build/
+
+# Lossless background buffers generated from design/imgs/bg.png
+apple/Resources/Background/*.rgba
+android/app/src/main/assets/bg.rgba
+windows/resources/bg.rgba

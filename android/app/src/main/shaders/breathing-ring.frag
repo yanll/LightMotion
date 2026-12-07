@@ -1,7 +1,27 @@
 #version 450
 #define FX_PIXEL_Y_DOWN 0
-layout(push_constant) uniform Params { vec2 resolution; float time; float intensity; vec4 audio; vec4 motion; } u;
+layout(push_constant) uniform Params { vec2 resolution; float time; float intensity; vec4 audio; vec4 motion; vec4 background; } u;
+layout(set=0,binding=0,std430) readonly buffer BackgroundPixels { uint bgPixels[]; };
 layout(location=0) out vec4 outColor;
+vec3 fxBackgroundPixel(int x,int y) {
+ uint rgba=bgPixels[2+y*bgPixels[0]+x];
+ return vec3(float(rgba&255u),float((rgba>>8)&255u),float((rgba>>16)&255u))/255.0;
+}
+// Center-cropped aspect fill, sampled from the same lossless PNG pixels on every platform.
+vec3 fxBackgroundColor(vec2 pixel, vec2 size, vec2 imageSize) {
+    float scale=max(size.x/imageSize.x,size.y/imageSize.y);
+    vec2 source=clamp((pixel-size*0.5)/scale+imageSize*0.5-0.5,vec2(0.0),imageSize-1.0);
+    vec2 low=floor(source);
+    vec2 high=min(low+1.0,imageSize-1.0);
+    vec2 blend=fract(source);
+    vec3 top=mix(fxBackgroundPixel(int(low.x),int(low.y)),fxBackgroundPixel(int(high.x),int(low.y)),blend.x);
+    vec3 bottom=mix(fxBackgroundPixel(int(low.x),int(high.y)),fxBackgroundPixel(int(high.x),int(high.y)),blend.x);
+    return mix(top,bottom,blend.y);
+}
+vec3 fxOverBackground(vec3 effect, vec3 background) {
+    // Screen blending leaves the original image visible through black regions and preserves bright ring lines.
+    return 1.0-(1.0-effect)*(1.0-background);
+}
 float fxHash(vec2 p) {
     return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);
 }
@@ -61,13 +81,13 @@ vec3 renderEffect(vec2 pixel, vec2 size, float time, float intensity, vec4 audio
         float luminance=dot(color,vec3(0.2126,0.7152,0.0722));
         color*=0.72/max(luminance,0.001);
 
-        float core=exp(-pow(d/(0.00055+aa*0.7),2.0));
-        float filament=exp(-d/(0.0011+aa*0.8));
-        float tightGlow=exp(-d/0.0045);
+        float core=exp(-pow(d/(0.00040+aa*0.6),2.0));
+        float filament=exp(-d/(0.0008+aa*0.65));
+        float tightGlow=exp(-d/0.0034);
         float energy=intensity*(0.94+0.06*(0.5+0.5*sin(t*1.05)));
         // Silence adds no scatter; music opens both its reach and brightness without changing the line core.
         // Inner scatter has one third of the outward reach, leaving most of the center dark.
-        float scatterWidth=0.002+(radialOffset<0.0?0.016:0.048)*pulse;
+        float scatterWidth=0.001+(radialOffset<0.0?0.008:0.024)*pulse;
         float scatteredGlow=exp(-d/scatterWidth)*1.5*pow(pulse,1.15);
         col+=color*(core*1.65+filament*1.10+tightGlow*0.18)*energy;
         scatter+=color*scatteredGlow*energy;
@@ -78,7 +98,7 @@ vec3 renderEffect(vec2 pixel, vec2 size, float time, float intensity, vec4 audio
     // Bound the combined bloom in linear light, preserving its hue and contrast with all three filaments.
     float scatterPeak=max(scatter.x,max(scatter.y,scatter.z));
     scatter*=0.65/(0.65+scatterPeak);
-    col+=scatter*smoothstep(0.160,0.215,r);
+    col+=scatter*smoothstep(0.190,0.220,r);
     vec3 outputColor=pow(1.0-exp(-max(col,vec3(0.0))),vec3(0.4545));
     vec2 pixelCell=floor(pixel);
     float noise=fxHash(pixelCell+vec2(17.0,31.0))-fxHash(pixelCell+vec2(113.0,71.0));
@@ -87,4 +107,8 @@ vec3 renderEffect(vec2 pixel, vec2 size, float time, float intensity, vec4 audio
     return clamp(outputColor+noise*(ditherStrength/255.0),0.0,1.0);
 }
 
-void main() { outColor=vec4(renderEffect(gl_FragCoord.xy,u.resolution,u.time,u.intensity,u.audio,u.motion),1); }
+void main() {
+ vec3 color=renderEffect(gl_FragCoord.xy,u.resolution,u.time,u.intensity,u.audio,u.motion);
+ if(u.background.x>0.5) color=fxOverBackground(color,fxBackgroundColor(gl_FragCoord.xy,u.resolution,vec2(bgPixels[0],bgPixels[1])));
+ outColor=vec4(color,1);
+}

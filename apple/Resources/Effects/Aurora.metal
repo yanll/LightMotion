@@ -1,11 +1,30 @@
 #define FX_PIXEL_Y_DOWN 1
 #include <metal_stdlib>
 using namespace metal;
-struct Uniforms { float2 resolution; float time; float intensity; float4 audio; float4 motion; };
+struct Uniforms { float2 resolution; float time; float intensity; float4 audio; float4 motion; float4 background; };
 struct VertexOut { float4 position [[position]]; };
 vertex VertexOut effectVertex(uint id [[vertex_id]]) {
  float2 positions[3]={float2(-1,-1),float2(3,-1),float2(-1,3)};
  VertexOut o; o.position=float4(positions[id],0,1); return o;
+}
+float3 fxBackgroundPixel(device const uint* bgPixels,int x,int y) {
+ uint rgba=bgPixels[2+y*bgPixels[0]+x];
+ return float3(float(rgba&255u),float((rgba>>8)&255u),float((rgba>>16)&255u))/255.0;
+}
+// Center-cropped aspect fill, sampled from the same lossless PNG pixels on every platform.
+float3 fxBackgroundColor(float2 pixel, float2 size, float2 imageSize, device const uint* bgPixels) {
+    float scale=max(size.x/imageSize.x,size.y/imageSize.y);
+    float2 source=clamp((pixel-size*0.5)/scale+imageSize*0.5-0.5,float2(0.0),imageSize-1.0);
+    float2 low=floor(source);
+    float2 high=min(low+1.0,imageSize-1.0);
+    float2 blend=fract(source);
+    float3 top=mix(fxBackgroundPixel(bgPixels,int(low.x),int(low.y)),fxBackgroundPixel(bgPixels,int(high.x),int(low.y)),blend.x);
+    float3 bottom=mix(fxBackgroundPixel(bgPixels,int(low.x),int(high.y)),fxBackgroundPixel(bgPixels,int(high.x),int(high.y)),blend.x);
+    return mix(top,bottom,blend.y);
+}
+float3 fxOverBackground(float3 effect, float3 background) {
+    // Screen blending leaves the original image visible through black regions and preserves bright ring lines.
+    return 1.0-(1.0-effect)*(1.0-background);
 }
 float fxHash(float2 p) {
     return fract(sin(dot(p,float2(127.1,311.7)))*43758.5453);
@@ -55,11 +74,13 @@ float3 renderEffect(float2 pixel, float2 size, float time, float intensity, floa
     return fxFinish(light);
 }
 
-fragment float4 effectFragment(VertexOut in [[stage_in]],constant Uniforms& u [[buffer(0)]], constant float* spectrum [[buffer(1)]]) {
+fragment float4 effectFragment(VertexOut in [[stage_in]],constant Uniforms& u [[buffer(0)]], constant float* spectrum [[buffer(1)]], device const uint* bgPixels [[buffer(2)]]) {
  float2 p=in.position.xy-u.resolution*0.5;
  float index=fract(atan2(p.y,p.x)/6.2831853+0.5)*32.0;
  int lo=int(floor(index));
  float band=mix(spectrum[lo],spectrum[(lo+1)%32],fract(index));
  float4 motion=u.motion; motion.w=band;
- return float4(renderEffect(in.position.xy,u.resolution,u.time,u.intensity,u.audio,motion),1);
+ float3 color=renderEffect(in.position.xy,u.resolution,u.time,u.intensity,u.audio,motion);
+ if(u.background.x>0.5) color=fxOverBackground(color,fxBackgroundColor(in.position.xy,u.resolution,float2(bgPixels[0],bgPixels[1]),bgPixels));
+ return float4(color,1);
 }

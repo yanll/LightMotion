@@ -38,6 +38,8 @@ class VulkanSurfaceRenderer(
     private var ringDynamics = Array(4) { RingLightDynamics() }
     private var audioBeat = 0f
     private var audioDrive = 0f
+    var backgroundEnabled = true
+        private set
     var audioEnabled = false
         private set
     var intensity = 1f
@@ -46,11 +48,13 @@ class VulkanSurfaceRenderer(
         private set
 
     fun restore(state: Bundle?) {
+        backgroundEnabled = state?.getBoolean("background", true) ?: true
         intensity = state?.getFloat("intensity") ?: 1f
         elapsed = state?.getDouble("elapsed") ?: 0.0
         effectIndex = (state?.getInt("effect") ?: 0).coerceIn(EffectCatalog.all.indices)
     }
     fun save(state: Bundle) {
+        state.putBoolean("background", backgroundEnabled)
         state.putFloat("intensity", intensity)
         state.putDouble("elapsed", elapsed); state.putInt("effect", effectIndex)
     }
@@ -62,6 +66,7 @@ class VulkanSurfaceRenderer(
         ringDynamics = Array(4) { RingLightDynamics() }
         redraw()
     }
+    fun setBackgroundEnabled(value: Boolean) { backgroundEnabled = value; redraw() }
     fun updateIntensity(value: Float) { intensity = value.coerceIn(0.3f, 1.8f); redraw() }
     fun setAudioEnabled(value: Boolean) {
         audioEnabled = value
@@ -90,11 +95,12 @@ class VulkanSurfaceRenderer(
         if (pending) { redrawRequested = true; return }
         pending = true
         val time = elapsed.toFloat(); val light = intensity; val selected = effectIndex
+        val showBackground = backgroundEnabled
         val audio = audioLevels.copyOf()
         val motion = floatArrayOf(audioBeat, audioDrive, if (audioEnabled) 1f else 0f, 0f)
         handler.post {
             try {
-                if (handle != 0L && !VulkanBridge.nativeDraw(handle, time, light, selected, audio, motion)) reportError("Vulkan 渲染中断")
+                if (handle != 0L && !VulkanBridge.nativeDraw(handle, time, light, selected, audio, motion, showBackground)) reportError("Vulkan 渲染中断")
             } catch (error: Exception) { reportError(error.message ?: "Vulkan 渲染失败") }
             finally {
                 activity.runOnUiThread {

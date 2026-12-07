@@ -4,6 +4,7 @@ from pathlib import Path
 import json
 import re
 import sys
+from background_asset import generate as generate_background
 
 ROOT = Path(__file__).resolve().parents[1]
 CATALOG = ROOT / 'design/effects/catalog.json'
@@ -14,6 +15,7 @@ for field in ('id', 'shader'):
 for effect in effects:
     assert re.fullmatch(r'[a-z][a-z0-9-]*', effect['id']), effect
     assert re.fullmatch(r'[A-Z][A-Za-z0-9]*', effect['shader']), effect
+generate_background(check="--check" in sys.argv)
 common = (ROOT / 'design/shaders/common.shader').read_text()
 outputs = {}
 
@@ -26,7 +28,7 @@ def quoted(value):
 metal_header = '''#define FX_PIXEL_Y_DOWN 1
 #include <metal_stdlib>
 using namespace metal;
-struct Uniforms { float2 resolution; float time; float intensity; float4 audio; float4 motion; };
+struct Uniforms { float2 resolution; float time; float intensity; float4 audio; float4 motion; float4 background; };
 struct VertexOut { float4 position [[position]]; };
 vertex VertexOut effectVertex(uint id [[vertex_id]]) {
  float2 positions[3]={float2(-1,-1),float2(3,-1),float2(-1,3)};
@@ -34,37 +36,63 @@ vertex VertexOut effectVertex(uint id [[vertex_id]]) {
 }
 '''
 hlsl_header = '''#define FX_PIXEL_Y_DOWN 1
-cbuffer Params : register(b0) { float2 resolution; float time; float intensity; };
+cbuffer Params : register(b0) { float2 resolution; float time; float intensity; float4 background; };
+StructuredBuffer<uint> bgPixels : register(t0);
 struct VertexOut { float4 position : SV_POSITION; };
 VertexOut VSMain(uint id : SV_VertexID) {
  float2 p[3]={float2(-1,-1),float2(-1,3),float2(3,-1)};
  VertexOut o; o.position=float4(p[id],0,1); return o;
 }
 '''
+background_common = (ROOT / 'design/shaders/background.shader').read_text()
+# Metal buffers are passed explicitly through helper functions; GLSL/HLSL use global bindings.
+metal_background = background_common.replace('float3 fxBackgroundColor(float2 pixel, float2 size, float2 imageSize)',
+    'float3 fxBackgroundColor(float2 pixel, float2 size, float2 imageSize, device const uint* bgPixels)').replace('fxBackgroundPixel(', 'fxBackgroundPixel(bgPixels,')
+metal_background = """float3 fxBackgroundPixel(device const uint* bgPixels,int x,int y) {
+ uint rgba=bgPixels[2+y*bgPixels[0]+x];
+ return float3(float(rgba&255u),float((rgba>>8)&255u),float((rgba>>16)&255u))/255.0;
+}
+""" + metal_background
+native_background = """float3 fxBackgroundPixel(int x,int y) {
+ uint rgba=bgPixels[2+y*bgPixels[0]+x];
+ return float3(float(rgba&255u),float((rgba>>8)&255u),float((rgba>>16)&255u))/255.0;
+}
+""" + background_common
 hlsl_sources = []
 for effect in effects:
     body = common + '\n' + (ROOT / f"design/effects/{effect['id']}.shader").read_text()
     assert 'float3 renderEffect(' in body, f"Missing renderEffect: {effect['id']}"
-    emit(f"apple/Resources/Effects/{effect['shader']}.metal", metal_header + body + '''
-fragment float4 effectFragment(VertexOut in [[stage_in]],constant Uniforms& u [[buffer(0)]], constant float* spectrum [[buffer(1)]]) {
+    emit(f"apple/Resources/Effects/{effect['shader']}.metal", metal_header + metal_background + body + '''
+fragment float4 effectFragment(VertexOut in [[stage_in]],constant Uniforms& u [[buffer(0)]], constant float* spectrum [[buffer(1)]], device const uint* bgPixels [[buffer(2)]]) {
  float2 p=in.position.xy-u.resolution*0.5;
  float index=fract(atan2(p.y,p.x)/6.2831853+0.5)*32.0;
  int lo=int(floor(index));
  float band=mix(spectrum[lo],spectrum[(lo+1)%32],fract(index));
  float4 motion=u.motion; motion.w=band;
- return float4(renderEffect(in.position.xy,u.resolution,u.time,u.intensity,u.audio,motion),1);
+ float3 color=renderEffect(in.position.xy,u.resolution,u.time,u.intensity,u.audio,motion);
+ if(u.background.x>0.5) color=fxOverBackground(color,fxBackgroundColor(in.position.xy,u.resolution,float2(bgPixels[0],bgPixels[1]),bgPixels));
+ return float4(color,1);
 }
 ''')
-    glsl = body.replace('atan2(', 'atan(').replace('float2', 'vec2').replace('float3', 'vec3').replace('float4', 'vec4')
+    glsl = (native_background + body).replace('atan2(', 'atan(').replace('float2', 'vec2').replace('float3', 'vec3').replace('float4', 'vec4')
     emit(f"android/app/src/main/shaders/{effect['id']}.frag", '''#version 450
 #define FX_PIXEL_Y_DOWN 0
-layout(push_constant) uniform Params { vec2 resolution; float time; float intensity; vec4 audio; vec4 motion; } u;
+layout(push_constant) uniform Params { vec2 resolution; float time; float intensity; vec4 audio; vec4 motion; vec4 background; } u;
+layout(set=0,binding=0,std430) readonly buffer BackgroundPixels { uint bgPixels[]; };
 layout(location=0) out vec4 outColor;
 ''' + glsl + '''
-void main() { outColor=vec4(renderEffect(gl_FragCoord.xy,u.resolution,u.time,u.intensity,u.audio,u.motion),1); }
+void main() {
+ vec3 color=renderEffect(gl_FragCoord.xy,u.resolution,u.time,u.intensity,u.audio,u.motion);
+ if(u.background.x>0.5) color=fxOverBackground(color,fxBackgroundColor(gl_FragCoord.xy,u.resolution,vec2(bgPixels[0],bgPixels[1])));
+ outColor=vec4(color,1);
+}
 ''')
-    hlsl = hlsl_header + body.replace('fract(', 'frac(') + '''
-float4 PSMain(VertexOut v) : SV_TARGET { return float4(renderEffect(v.position.xy,resolution,time,intensity,float4(0.0,0.0,0.0,0.0),float4(0.0,0.0,0.0,0.0)),1); }
+    hlsl = hlsl_header + (native_background + body).replace('fract(', 'frac(') + '''
+float4 PSMain(VertexOut v) : SV_TARGET {
+ float3 color=renderEffect(v.position.xy,resolution,time,intensity,float4(0.0,0.0,0.0,0.0),float4(0.0,0.0,0.0,0.0));
+ if(background.x>0.5) color=fxOverBackground(color,fxBackgroundColor(v.position.xy,resolution,float2(bgPixels[0],bgPixels[1])));
+ return float4(color,1);
+}
 '''
     emit(f"windows/shaders/{effect['shader']}.hlsl", hlsl)
     hlsl_sources.append(hlsl)
