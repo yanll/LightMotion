@@ -1,9 +1,18 @@
 #!/usr/bin/env python3
 import os, subprocess, pathlib, sys
 r=pathlib.Path(__file__).resolve().parents[1]
-sys.path.insert(0,str(r.parent/"scripts"))
-from background_asset import generate as generate_background
-generate_background()
+if (r.parent/'scripts/background_asset.py').exists():
+ sys.path.insert(0,str(r.parent/'scripts'))
+ from background_asset import generate as generate_background
+ generate_background()
+else:
+ # build.sh generates the shared asset before copying Android to its ASCII staging path.
+ import struct
+ background=r/'app/src/main/assets/bg.rgba'
+ with background.open('rb') as asset:
+  width,height=struct.unpack('<II',asset.read(8))
+ if not width or not height or background.stat().st_size!=8+width*height*4:
+  sys.exit('Invalid staged background asset; rebuild with android/scripts/build.sh.')
 p={}
 if (r/'local.properties').exists():
  for line in (r/'local.properties').read_text().splitlines():

@@ -79,7 +79,7 @@ struct MetalAudioTests {
                             let r = hypot((Float(x) + 0.5 - 256) / 512, (Float(y) + 0.5 - 256) / 512)
                             let offset = (y * 512 + x) * 4
                             let brightness = max(pixels[offset], max(pixels[offset + 1], pixels[offset + 2]))
-                            if r < 0.19 && !(strength > 0 && abs(Float(x)+0.5-256)/512 < 0.18 && abs(Float(y)+0.5-256)/512 < 0.12) { precondition(brightness == 0, "Scatter must preserve the black center") }
+                            if r < 0.19 && !(strength > 0 && abs(Float(x)+0.5-256)/512 < 0.075 && abs(Float(y)+0.5-256)/512 < 0.17) { precondition(brightness == 0, "Scatter must preserve the black center outside the vertical waveform") }
                             if r > 0.19 && r < 0.21 && brightness > 16 { innerCount += 1 }
                             if r > 0.285 && brightness > 24 { outerCount += 1 }
                             if r > 0.27 { outerPeak = max(outerPeak, brightness) }
@@ -100,7 +100,7 @@ struct MetalAudioTests {
                 print("PASS: ring scatter stays balanced at maximum light level, expands outside and gently inside, and preserves the black center (outer pixels: \(outerLightPixels), inner pixels: \(innerLightPixels), outer brightness: \(outerBrightness))")
             }
             if isRing {
-                func renderCenter(_ fine:Float, panel:Float = 0, enabled:Bool = true) throws -> [UInt8] {
+                func renderCenter(_ fine:Float, panel:Float = 0, enabled:Bool = true, activeBands:Range<Int> = 0..<256) throws -> [UInt8] {
                     let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.bgra8Unorm,width:512,height:512,mipmapped:false)
                     descriptor.storageMode = .shared; descriptor.usage = [.renderTarget]
                     let texture = device.makeTexture(descriptor:descriptor)!
@@ -108,7 +108,8 @@ struct MetalAudioTests {
                     let command = queue.makeCommandBuffer()!, encoder = command.makeRenderCommandEncoder(descriptor:pass)!
                     var params = RenderUniforms(resolution:SIMD2(512,512),time:2.4,intensity:1.8)
                     params.motion.z = enabled ? 1 : 0
-                    var spectrum = [Float](repeating:panel,count:32)+[Float](repeating:fine,count:256)
+                    var spectrum = [Float](repeating:panel,count:32)+[Float](repeating:0,count:256)
+                    for band in activeBands { spectrum[32+band] = fine }
                     encoder.setRenderPipelineState(pipeline)
                     encoder.setFragmentBytes(&params,length:MemoryLayout<RenderUniforms>.stride,index:0)
                     spectrum.withUnsafeMutableBytes { encoder.setFragmentBytes($0.baseAddress!,length:$0.count,index:1) }
@@ -124,18 +125,36 @@ struct MetalAudioTests {
                 let panelChanged = try renderCenter(1,panel:1), off = try renderCenter(1,enabled:false)
                 precondition(panelChanged == high,"Center waveform must use its independent 256 bands")
                 var lowCount = 0, highCount = 0
+                var bandAreas = [Int](repeating:0,count:3)
                 for y in 0..<512 { for x in 0..<512 {
                     let offset = (y*512+x)*4
                     let px = abs(Float(x)+0.5-256)/512, py = abs(Float(y)+0.5-256)/512
-                    if px>0.17 || py>0.075 {
-                        for channel in 0..<4 { precondition(high[offset+channel] == off[offset+channel],"Waveform must stay within its reduced height and leave ring lines untouched") }
+                    if px>0.075 || py>0.17 {
+                        for channel in 0..<4 { precondition(high[offset+channel] == off[offset+channel],"Vertical waveform must stay inside the ring and leave ring lines untouched") }
                     } else {
                         if max(low[offset],max(low[offset+1],low[offset+2]))>24 { lowCount += 1 }
-                        if max(high[offset],max(high[offset+1],high[offset+2]))>24 { highCount += 1 }
+                        if max(high[offset],max(high[offset+1],high[offset+2]))>24 {
+                            highCount += 1
+                            let position = (Float(y)+0.5-256)/512
+                            if position > -0.12 && position < -0.08 { bandAreas[0] += 1 }
+                            if position > -0.02 && position < 0.02 { bandAreas[1] += 1 }
+                            if position > 0.08 && position < 0.12 { bandAreas[2] += 1 }
+                        }
                     }
                 } }
                 precondition(highCount>lowCount*2,"Fine waveform amplitude must respond visibly to signal strength")
-                print("PASS: independent 256-band waveform, reduced vertical bounds, responsive amplitude and unchanged ring geometry")
+                precondition(bandAreas[2]<bandAreas[1] && bandAreas[1]<bandAreas[0],"Center EQ must attenuate low and middle bands and preserve headroom")
+                let bassOnly = try renderCenter(1,activeBands:0..<64)
+                var upperEnergy = 0, lowerEnergy = 0
+                for y in 170..<342 { for x in 220..<292 {
+                    let offset = (y*512+x)*4
+                    let brightness = Int(max(bassOnly[offset],max(bassOnly[offset+1],bassOnly[offset+2])))
+                    if y < 256 { upperEnergy += brightness } else { lowerEnergy += brightness }
+                } }
+                precondition(lowerEnergy>upperEnergy*2,"Rotated frequency axis must run from low at the bottom to high at the top")
+                let warm = (256*512+251)*4, cool = (256*512+260)*4
+                precondition(high[warm+2]>high[warm+1] && high[cool+1]>high[cool+2],"Additional 180-degree rotation must put warm peaks left and cool peaks right")
+                print("PASS: independent vertical 256-band waveform, additional 180-degree rotation, balanced EQ, responsive amplitude and unchanged ring geometry")
             }
             // The background toggle changes only compositing: black effect regions show the image;
             // switching it off reproduces the original effect and its opaque black center.

@@ -2,6 +2,7 @@
 set -euo pipefail
 BASE="$(cd "$(dirname "$0")/.." && pwd)"
 ROOT="$(dirname "$BASE")"
+python3 "$ROOT/scripts/background_asset.py"
 # Kotlin 1.9's command argument escaping breaks on some Unicode project paths.
 # Build an exact source copy in an ASCII temporary directory, then export artifacts.
 STAGE="$(mktemp -d /tmp/luma-android.XXXXXX)"
