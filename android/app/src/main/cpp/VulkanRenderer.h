@@ -20,6 +20,9 @@ struct Frame {
     VkCommandBuffer command = VK_NULL_HANDLE;
     VkSemaphore acquired = VK_NULL_HANDLE;
     VkFence fence = VK_NULL_HANDLE;
+    VkBuffer spectrumBuffer = VK_NULL_HANDLE;
+    VkDeviceMemory spectrumMemory = VK_NULL_HANDLE;
+    VkDescriptorSet backgroundSet = VK_NULL_HANDLE;
 };
 struct VulkanRenderer {
     ANativeWindow* window = nullptr;
@@ -39,7 +42,6 @@ struct VulkanRenderer {
     VkDeviceMemory backgroundMemory = VK_NULL_HANDLE;
     VkDescriptorSetLayout backgroundLayout = VK_NULL_HANDLE;
     VkDescriptorPool backgroundPool = VK_NULL_HANDLE;
-    VkDescriptorSet backgroundSet = VK_NULL_HANDLE;
     std::array<VkPipeline,kFragmentAssets.size()> pipelines{};
     std::vector<VkImageView> views;
     std::vector<VkFramebuffer> buffers;
@@ -108,17 +110,31 @@ struct VulkanRenderer {
         check(vkBindBufferMemory(device,backgroundBuffer,backgroundMemory,0),"Bind background memory");
         void* mapped=nullptr;check(vkMapMemory(device,backgroundMemory,0,size,0,&mapped),"Map background memory");
         std::memcpy(mapped,pixels.data(),size);vkUnmapMemory(device,backgroundMemory);
-        VkDescriptorSetLayoutBinding binding{};binding.binding=0;binding.descriptorType=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;binding.descriptorCount=1;binding.stageFlags=VK_SHADER_STAGE_FRAGMENT_BIT;
-        VkDescriptorSetLayoutCreateInfo layoutInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};layoutInfo.bindingCount=1;layoutInfo.pBindings=&binding;
+        VkDescriptorSetLayoutBinding bindings[2]{};
+        for(uint32_t i=0;i<2;++i){bindings[i].binding=i;bindings[i].descriptorType=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;bindings[i].descriptorCount=1;bindings[i].stageFlags=VK_SHADER_STAGE_FRAGMENT_BIT;}
+        VkDescriptorSetLayoutCreateInfo layoutInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};layoutInfo.bindingCount=2;layoutInfo.pBindings=bindings;
         check(vkCreateDescriptorSetLayout(device,&layoutInfo,nullptr,&backgroundLayout),"Background descriptor layout");
-        VkDescriptorPoolSize poolSize{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,1};
-        VkDescriptorPoolCreateInfo pool{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};pool.maxSets=1;pool.poolSizeCount=1;pool.pPoolSizes=&poolSize;
+        VkDescriptorPoolSize poolSize{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,4};
+        VkDescriptorPoolCreateInfo pool{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};pool.maxSets=2;pool.poolSizeCount=1;pool.pPoolSizes=&poolSize;
         check(vkCreateDescriptorPool(device,&pool,nullptr,&backgroundPool),"Background descriptor pool");
-        VkDescriptorSetAllocateInfo set{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};set.descriptorPool=backgroundPool;set.descriptorSetCount=1;set.pSetLayouts=&backgroundLayout;
-        check(vkAllocateDescriptorSets(device,&set,&backgroundSet),"Background descriptor set");
-        VkDescriptorBufferInfo info{backgroundBuffer,0,size};
-        VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};write.dstSet=backgroundSet;write.dstBinding=0;write.descriptorCount=1;write.descriptorType=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;write.pBufferInfo=&info;
-        vkUpdateDescriptorSets(device,1,&write,0,nullptr);
+        for(auto& frame:frames) {
+            VkBufferCreateInfo spectrumInfo{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};spectrumInfo.size=1152;spectrumInfo.usage=VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+            check(vkCreateBuffer(device,&spectrumInfo,nullptr,&frame.spectrumBuffer),"Spectrum buffer");
+            vkGetBufferMemoryRequirements(device,frame.spectrumBuffer,&requirements);
+            type=UINT32_MAX;
+            for(uint32_t i=0;i<properties.memoryTypeCount;++i)if((requirements.memoryTypeBits&(1u<<i))&&
+                (properties.memoryTypes[i].propertyFlags&(VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT))==(VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)){type=i;break;}
+            if(type==UINT32_MAX)throw std::runtime_error("No spectrum buffer memory");
+            allocation.allocationSize=requirements.size;allocation.memoryTypeIndex=type;
+            check(vkAllocateMemory(device,&allocation,nullptr,&frame.spectrumMemory),"Spectrum memory");
+            check(vkBindBufferMemory(device,frame.spectrumBuffer,frame.spectrumMemory,0),"Bind spectrum memory");
+            VkDescriptorSetAllocateInfo set{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};set.descriptorPool=backgroundPool;set.descriptorSetCount=1;set.pSetLayouts=&backgroundLayout;
+            check(vkAllocateDescriptorSets(device,&set,&frame.backgroundSet),"Background descriptor set");
+            VkDescriptorBufferInfo infos[2]={{backgroundBuffer,0,size},{frame.spectrumBuffer,0,1152}};
+            VkWriteDescriptorSet writes[2]{};
+            for(uint32_t i=0;i<2;++i){writes[i].sType=VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;writes[i].dstSet=frame.backgroundSet;writes[i].dstBinding=i;writes[i].descriptorCount=1;writes[i].descriptorType=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;writes[i].pBufferInfo=&infos[i];}
+            vkUpdateDescriptorSets(device,2,writes,0,nullptr);
+        }
     }
     VkShaderModule shader(const char* file) {
         AAsset* asset=AAssetManager_open(assets,file,AASSET_MODE_BUFFER);
@@ -196,11 +212,13 @@ struct VulkanRenderer {
         if(swapchain)vkDestroySwapchainKHR(device,swapchain,nullptr);swapchain=VK_NULL_HANDLE;
     }
     void resize() {check(vkDeviceWaitIdle(device),"Resize wait");clearSwapchain();createSwapchain();}
-    bool draw(float time,float intensity,size_t effectIndex,const float* audio,const float* motion,bool backgroundEnabled) {
+    bool draw(float time,float intensity,size_t effectIndex,const float* audio,const float* motion,bool backgroundEnabled,const float* spectrum) {
         if(!swapchain){resize();if(!swapchain)return true;}
         createPipeline(effectIndex);
         auto& frame=frames[frameIndex];
         check(vkWaitForFences(device,1,&frame.fence,VK_TRUE,UINT64_MAX),"Wait frame");
+        void* spectrumData=nullptr;check(vkMapMemory(device,frame.spectrumMemory,0,1152,0,&spectrumData),"Map spectrum buffer");
+        std::memcpy(spectrumData,spectrum,1152);vkUnmapMemory(device,frame.spectrumMemory);
         uint32_t image;
         auto acquired=vkAcquireNextImageKHR(device,swapchain,UINT64_MAX,frame.acquired,VK_NULL_HANDLE,&image);
         if(acquired==VK_ERROR_OUT_OF_DATE_KHR){resize();return true;}
@@ -210,7 +228,7 @@ struct VulkanRenderer {
         VkRenderPassBeginInfo rp{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};rp.renderPass=pass;rp.framebuffer=buffers[image];rp.renderArea.extent=extent;
         vkCmdBeginRenderPass(frame.command,&rp,VK_SUBPASS_CONTENTS_INLINE);vkCmdBindPipeline(frame.command,VK_PIPELINE_BIND_POINT_GRAPHICS,pipelines[effectIndex]);
         VkViewport viewport{0,0,float(extent.width),float(extent.height),0,1};VkRect2D scissor{{0,0},extent};vkCmdSetViewport(frame.command,0,1,&viewport);vkCmdSetScissor(frame.command,0,1,&scissor);
-        vkCmdBindDescriptorSets(frame.command,VK_PIPELINE_BIND_POINT_GRAPHICS,layout,0,1,&backgroundSet,0,nullptr);
+        vkCmdBindDescriptorSets(frame.command,VK_PIPELINE_BIND_POINT_GRAPHICS,layout,0,1,&frame.backgroundSet,0,nullptr);
         float params[16]={float(extent.width),float(extent.height),time,intensity,
             audio[0],audio[1],audio[2],audio[3],motion[0],motion[1],motion[2],motion[3],backgroundEnabled?1.0f:0.0f,0,0,0};
         vkCmdPushConstants(frame.command,layout,VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof(params),params);vkCmdDraw(frame.command,3,1,0,0);vkCmdEndRenderPass(frame.command);check(vkEndCommandBuffer(frame.command),"End frame");
@@ -227,6 +245,7 @@ struct VulkanRenderer {
             vkDeviceWaitIdle(device);clearSwapchain();
             for(auto& f:frames){if(f.pool)vkDestroyCommandPool(device,f.pool,nullptr);if(f.acquired)vkDestroySemaphore(device,f.acquired,nullptr);if(f.fence)vkDestroyFence(device,f.fence,nullptr);}
             if(layout)vkDestroyPipelineLayout(device,layout,nullptr);
+            for(auto& f:frames){if(f.spectrumBuffer)vkDestroyBuffer(device,f.spectrumBuffer,nullptr);if(f.spectrumMemory)vkFreeMemory(device,f.spectrumMemory,nullptr);}
             if(backgroundPool)vkDestroyDescriptorPool(device,backgroundPool,nullptr);
             if(backgroundLayout)vkDestroyDescriptorSetLayout(device,backgroundLayout,nullptr);
             if(backgroundBuffer)vkDestroyBuffer(device,backgroundBuffer,nullptr);

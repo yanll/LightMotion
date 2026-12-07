@@ -10,6 +10,8 @@ struct AudioFeatures {
     var timestamp: TimeInterval = 0
     /// Compressed, gated FFT levels before temporal smoothing, for fast light response.
     var rawLevels = SIMD4<Float>.zero
+    /// Instant 256-band logarithmic spectrum for the fine center waveform; the panel keeps its 32 bands.
+    var detailedSpectrum = [Float](repeating: 0, count: 256)
     static let silent = AudioFeatures()
 }
 

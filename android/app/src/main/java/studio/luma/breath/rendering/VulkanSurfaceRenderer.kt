@@ -38,6 +38,9 @@ class VulkanSurfaceRenderer(
     private var ringDynamics = Array(4) { RingLightDynamics() }
     private var audioBeat = 0f
     private var audioDrive = 0f
+    private val spectrum = FloatArray(288)
+    var audioSensitivity = 1.5f
+        private set
     var backgroundEnabled = true
         private set
     var audioEnabled = false
@@ -48,12 +51,14 @@ class VulkanSurfaceRenderer(
         private set
 
     fun restore(state: Bundle?) {
+        audioSensitivity = state?.getFloat("sensitivity",1.5f) ?: 1.5f
         backgroundEnabled = state?.getBoolean("background", true) ?: true
         intensity = state?.getFloat("intensity") ?: 1f
         elapsed = state?.getDouble("elapsed") ?: 0.0
         effectIndex = (state?.getInt("effect") ?: 0).coerceIn(EffectCatalog.all.indices)
     }
     fun save(state: Bundle) {
+        state.putFloat("sensitivity", audioSensitivity)
         state.putBoolean("background", backgroundEnabled)
         state.putFloat("intensity", intensity)
         state.putDouble("elapsed", elapsed); state.putInt("effect", effectIndex)
@@ -67,6 +72,7 @@ class VulkanSurfaceRenderer(
         redraw()
     }
     fun setBackgroundEnabled(value: Boolean) { backgroundEnabled = value; redraw() }
+    fun updateSensitivity(value: Float) { audioSensitivity = value.coerceIn(0.5f,2.5f) }
     fun updateIntensity(value: Float) { intensity = value.coerceIn(0.3f, 1.8f); redraw() }
     fun setAudioEnabled(value: Boolean) {
         audioEnabled = value
@@ -74,7 +80,7 @@ class VulkanSurfaceRenderer(
         redraw()
     }
     fun submitAudio(features: AudioFeatures) { latestFeatures = features }
-    fun clearAudio() { latestFeatures = AudioFeatures.silent; audioLevels.fill(0f); audioReleaseSpeed.fill(3f); ringDynamics = Array(4) { RingLightDynamics() }; audioBeat = 0f; audioDrive = 0f; redraw() }
+    fun clearAudio() { latestFeatures = AudioFeatures.silent; spectrum.fill(0f); audioLevels.fill(0f); audioReleaseSpeed.fill(3f); ringDynamics = Array(4) { RingLightDynamics() }; audioBeat = 0f; audioDrive = 0f; redraw() }
     fun setActive(value: Boolean) { active = value; lastFrame = 0; schedule() }
     fun close() {
         if (closed) return
@@ -95,12 +101,13 @@ class VulkanSurfaceRenderer(
         if (pending) { redrawRequested = true; return }
         pending = true
         val time = elapsed.toFloat(); val light = intensity; val selected = effectIndex
+        val currentSpectrum = spectrum.copyOf()
         val showBackground = backgroundEnabled
         val audio = audioLevels.copyOf()
         val motion = floatArrayOf(audioBeat, audioDrive, if (audioEnabled) 1f else 0f, 0f)
         handler.post {
             try {
-                if (handle != 0L && !VulkanBridge.nativeDraw(handle, time, light, selected, audio, motion, showBackground)) reportError("Vulkan 渲染中断")
+                if (handle != 0L && !VulkanBridge.nativeDraw(handle, time, light, selected, audio, motion, showBackground, currentSpectrum)) reportError("Vulkan 渲染中断")
             } catch (error: Exception) { reportError(error.message ?: "Vulkan 渲染失败") }
             finally {
                 activity.runOnUiThread {
@@ -117,14 +124,14 @@ class VulkanSurfaceRenderer(
         lastFrame = frameTimeNanos; redraw(); schedule()
     }
     private fun updateAudio(delta: Float, now: Long) {
-        if (!audioEnabled) { audioLevels.fill(0f); audioReleaseSpeed.fill(3f); audioBeat = 0f; audioDrive = 0f; return }
+        if (!audioEnabled) { spectrum.fill(0f); audioLevels.fill(0f); audioReleaseSpeed.fill(3f); audioBeat = 0f; audioDrive = 0f; return }
         val nowSeconds = now / 1e9
         val stale = latestFeatures.timestamp == 0.0 || nowSeconds-latestFeatures.timestamp > 0.25
         val isRing = EffectCatalog.all[effectIndex].id == "breathing-ring"
         val source = if (isRing) latestFeatures.rawLevels else latestFeatures.levels
         for (i in 0..3) {
-            val target = if (isRing) ringDynamics[i].target(if (stale) 0f else source[i],1.5f,delta)
-                         else if (stale) 0f else (source[i]*1.5f).coerceAtMost(1.35f)
+            val target = if (isRing) ringDynamics[i].target(if (stale) 0f else source[i],audioSensitivity,delta)
+                         else if (stale) 0f else (source[i]*audioSensitivity).coerceAtMost(1.35f)
             if (isRing) {
                 if (target >= audioLevels[i]) {
                     audioReleaseSpeed[i] = 3f
@@ -142,8 +149,15 @@ class VulkanSurfaceRenderer(
                 audioLevels[i] += (target-audioLevels[i])*(1f-exp(-delta/0.028f))
             }
         }
-        val targetBeat = if (isRing) RingLightDynamics.gain(latestFeatures.beat,1.5f)
-                         else (latestFeatures.beat*1.5f).coerceAtMost(1f)
+        for (i in 0 until 32) spectrum[i] = if (stale) 0f else latestFeatures.spectrum[i]
+        for (i in 0 until 256) {
+            val target = if (stale) 0f else RingLightDynamics.gain(latestFeatures.detailedSpectrum[i],audioSensitivity)
+            val index = 32+i
+            val tau = if (target > spectrum[index]) 0.008f else 0.045f
+            spectrum[index] += (target-spectrum[index])*(1f-exp(-delta/tau))
+        }
+        val targetBeat = if (isRing) RingLightDynamics.gain(latestFeatures.beat,audioSensitivity)
+                         else (latestFeatures.beat*audioSensitivity).coerceAtMost(1f)
         audioBeat = if (stale) audioBeat*exp(-delta/0.13f) else targetBeat
         audioDrive += delta*(audioLevels[0]*1.5f+audioLevels[1]*2f+audioBeat*1.4f)
     }

@@ -26,6 +26,10 @@ struct AudioAnalyzerTests {
                 let low = 35 * pow(400, Double(strongest) / 32)
                 let high = 35 * pow(400, Double(strongest + 1) / 32)
                 require(frequency > low * 0.65 && frequency < high * 1.35, "Incorrect logarithmic spectrum peak")
+                let finePeak = result.detailedSpectrum.enumerated().max(by: { $0.element < $1.element })!.offset
+                let fineFrequency = 35 * pow(400,(Double(finePeak)+0.5)/256)
+                require(abs(fineFrequency-frequency) < max(rate/2048*1.5,frequency*0.06),"Fine spectrum must follow actual FFT frequency")
+                require(result.detailedSpectrum[finePeak] > 0.2,"Fine spectrum should react sensitively to audible tones: \(frequency) Hz at \(rate) Hz, peak \(result.detailedSpectrum[finePeak])")
                 require(result.beat < 0.01, "A sustained pure tone must not continuously retrigger beats: frequency \(frequency), rate \(rate), beat \(result.beat)")
             }
         }
@@ -48,11 +52,12 @@ struct AudioAnalyzerTests {
         let silence = [Float](repeating: 0, count: SpectrumAnalyzer.size)
         for i in 0..<150 { result = analyzer.analyze(silence, sampleRate: 48000, timestamp: 5 + Double(i) / 60) }
         require(result.levels.max() < 0.001 && result.spectrum.max()! < 0.001 && result.beat < 0.001, "Silence must settle without noise-driven pulses")
+        require(result.detailedSpectrum.count == 256 && result.detailedSpectrum.allSatisfy { $0 == 0 }, "Fine center spectrum must be independent, 256 bands, and immediately silent")
         require(result.rawLevels == .zero, "Instant FFT levels must become zero without inheriting the display decay")
         var invalid = [Float](repeating: 100, count: SpectrumAnalyzer.size)
         invalid[0] = .nan; invalid[1] = .infinity
         result = analyzer.analyze(invalid, sampleRate: 48000, timestamp: 8)
-        require(result.levels.x.isFinite && result.spectrum.allSatisfy { $0.isFinite }, "Invalid/clipped PCM must remain finite")
+        require(result.levels.x.isFinite && result.spectrum.allSatisfy { $0.isFinite } && result.detailedSpectrum.allSatisfy { $0.isFinite }, "Invalid/clipped PCM must remain finite")
         testStereoBuffer()
         testRingLightResponse()
         testRingLightBalance()

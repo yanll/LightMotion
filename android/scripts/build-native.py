@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 import os, subprocess, pathlib, sys
 r=pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(r.parent/"scripts"))
+from background_asset import generate as generate_background
+generate_background()
 p={}
 if (r/'local.properties').exists():
  for line in (r/'local.properties').read_text().splitlines():

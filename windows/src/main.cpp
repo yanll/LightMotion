@@ -11,7 +11,7 @@
 #include "rendering/D3D12Renderer.h"
 #include "effects.generated.h"
 
-static HWND mainWindow,canvas,settingsButton,settingsPanel,audioButton,backgroundCheckbox,slider,effectPicker;
+static HWND mainWindow,canvas,settingsButton,settingsPanel,audioButton,backgroundCheckbox,slider,sensitivitySlider,effectPicker;
 static D3D12Renderer* renderer=nullptr;
 static bool active=true,dirty=true;
 static bool settingsVisible=false,backgroundEnabled=true;
@@ -32,11 +32,12 @@ static void layout(){
     if(canvas)MoveWindow(canvas,0,0,w,h,TRUE);
     if(settingsButton)MoveWindow(settingsButton,px(16),h-px(58),px(42),px(42),TRUE);
     if(settingsPanel){
-        MoveWindow(settingsPanel,px(16),std::max(px(16),h-px(350)),px(310),px(282),TRUE);
+        MoveWindow(settingsPanel,px(16),std::max(px(16),h-px(368)),px(310),px(300),TRUE);
         MoveWindow(effectPicker,px(16),px(52),px(278),px(200),TRUE);
-        MoveWindow(backgroundCheckbox,px(16),px(96),px(278),px(30),TRUE);
-        MoveWindow(slider,px(16),px(156),px(278),px(34),TRUE);
-        MoveWindow(audioButton,px(16),px(200),px(278),px(32),TRUE);
+        MoveWindow(backgroundCheckbox,px(16),px(254),px(278),px(30),TRUE);
+        MoveWindow(slider,px(16),px(108),px(278),px(34),TRUE);
+        MoveWindow(sensitivitySlider,px(16),px(170),px(278),px(34),TRUE);
+        MoveWindow(audioButton,px(16),px(214),px(278),px(32),TRUE);
     }
     if(renderer){RECT r;GetClientRect(canvas,&r);renderer->resize(r.right,r.bottom);}dirty=true;
 }
@@ -104,12 +105,14 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
         SendMessageW(backgroundCheckbox,WM_SETFONT,reinterpret_cast<WPARAM>(fonts[0]),TRUE);SendMessageW(backgroundCheckbox,BM_SETCHECK,BST_CHECKED,0);
         audioButton=CreateWindowW(L"BUTTON",L"音乐律动（暂不可用）",WS_CHILD|WS_VISIBLE|WS_DISABLED|BS_AUTOCHECKBOX,0,0,1,1,settingsPanel,reinterpret_cast<HMENU>(5),instance,nullptr);
         SendMessageW(audioButton,WM_SETFONT,reinterpret_cast<WPARAM>(fonts[0]),TRUE);
-        auto strength=CreateWindowW(L"STATIC",L"光强",WS_CHILD|WS_VISIBLE|SS_LEFT,px(16),px(134),px(278),px(20),settingsPanel,nullptr,instance,nullptr);
+        auto strength=CreateWindowW(L"STATIC",L"光强",WS_CHILD|WS_VISIBLE|SS_LEFT,px(16),px(86),px(278),px(20),settingsPanel,nullptr,instance,nullptr);
         SendMessageW(strength,WM_SETFONT,reinterpret_cast<WPARAM>(fonts[0]),TRUE);
         slider=CreateWindowW(TRACKBAR_CLASSW,L"光强",WS_CHILD|WS_VISIBLE|WS_TABSTOP|TBS_NOTICKS,0,0,1,1,settingsPanel,nullptr,instance,nullptr);
         SendMessageW(slider,TBM_SETRANGE,TRUE,MAKELONG(0,150));SendMessageW(slider,TBM_SETPOS,TRUE,70);
-        auto audioStatus=CreateWindowW(L"STATIC",L"音乐律动：Windows 尚未接入音频采集",WS_CHILD|WS_VISIBLE|SS_LEFT,px(16),px(240),px(278),px(30),settingsPanel,nullptr,instance,nullptr);
-        SendMessageW(audioStatus,WM_SETFONT,reinterpret_cast<WPARAM>(fonts[0]),TRUE);
+        auto sensitivityLabel=CreateWindowW(L"STATIC",L"灵敏度",WS_CHILD|WS_VISIBLE|SS_LEFT,px(16),px(148),px(278),px(20),settingsPanel,nullptr,instance,nullptr);
+        SendMessageW(sensitivityLabel,WM_SETFONT,reinterpret_cast<WPARAM>(fonts[0]),TRUE);
+        sensitivitySlider=CreateWindowW(TRACKBAR_CLASSW,L"灵敏度",WS_CHILD|WS_VISIBLE|WS_DISABLED|TBS_NOTICKS,0,0,1,1,settingsPanel,nullptr,instance,nullptr);
+        SendMessageW(sensitivitySlider,TBM_SETRANGE,TRUE,MAKELONG(0,200));SendMessageW(sensitivitySlider,TBM_SETPOS,TRUE,100);
         ShowWindow(settingsPanel,SW_HIDE);
         layout();
         D3D12Renderer gpu;RECT r;GetClientRect(canvas,&r);gpu.init(canvas,r.right,r.bottom);renderer=&gpu;

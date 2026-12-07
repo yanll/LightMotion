@@ -9,7 +9,9 @@ data class AudioFeatures(
     /** Monotonic seconds, matching the shared Apple contract; zero means no sample yet. */
     val timestamp: Double = 0.0,
     /** Compressed, gated FFT levels before temporal smoothing, matching Apple. */
-    val rawLevels: FloatArray = FloatArray(4)
+    val rawLevels: FloatArray = FloatArray(4),
+    /** Instant fine center spectrum, independent from the panel's 32 smoothed bands. */
+    val detailedSpectrum: FloatArray = FloatArray(256)
 ) {
     companion object { val silent = AudioFeatures() }
 }

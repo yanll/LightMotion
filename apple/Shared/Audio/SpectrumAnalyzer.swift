@@ -73,6 +73,13 @@ final class SpectrumAnalyzer {
             previous[i] = value
             smoothed[i] = follow(smoothed[i], value, attack: 0.016, release: 0.16)
         }
+        // Independent fine spectrum: retain the panel's existing 32-band smoothing and onset logic.
+        var detailed = [Float](repeating: 0, count: 256)
+        for i in 0..<256 {
+            let lower = 35 * pow(400, Double(i) / 256)
+            let upper = 35 * pow(400, Double(i + 1) / 256)
+            detailed[i] = compress(magnitude(lower, min(upper, sampleRate * 0.48)))
+        }
         flux /= 32
         let onset = db > -58 && timestamp - lastOnset > 0.19 &&
             ((flux > max(0.035, fluxAverage * 1.85)) || (raw.y > bassAverage + 0.17 && raw.y > previousBass + 0.055 && raw.y > 0.32))
@@ -81,6 +88,6 @@ final class SpectrumAnalyzer {
         fluxAverage += (flux - fluxAverage) * (1 - exp(-dt / 0.7))
         bassAverage += (raw.y - bassAverage) * (1 - exp(-dt / 0.35))
         previousBass = raw.y
-        return AudioFeatures(levels: levels, beat: beat, spectrum: smoothed, rmsDB: db, timestamp: timestamp, rawLevels: raw)
+        return AudioFeatures(levels: levels, beat: beat, spectrum: smoothed, rmsDB: db, timestamp: timestamp, rawLevels: raw, detailedSpectrum: detailed)
     }
 }

@@ -2,6 +2,7 @@
 set -euo pipefail
 BASE="$(cd "$(dirname "$0")/.." && pwd)"
 ROOT="$(dirname "$BASE")"
+python3 "$ROOT/scripts/background_asset.py" --apple-only
 BUILD="$BASE/build/macos"
 APP="$ROOT/dist/macos/光影动效.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$BUILD/cache" "$ROOT/dist/macos"

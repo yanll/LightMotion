@@ -72,7 +72,7 @@ final class EffectRenderer: NSObject, MTKViewDelegate {
     private var ringDynamics = [RingLightDynamics](repeating: RingLightDynamics(), count: 4)
     private var audioBeat: Float = 0
     private var audioDrive: Float = 0
-    private var spectrum = [Float](repeating: 0, count: 32)
+    private var spectrum = [Float](repeating: 0, count: 288)
     var running = true { didSet { lastTick = CACurrentMediaTime() } }
 
     init(view: MTKView, effect: EffectDefinition = EffectDefinition.all[0]) throws {
@@ -178,10 +178,19 @@ final class EffectRenderer: NSObject, MTKViewDelegate {
             ? RingLightDynamics.gain(audioFeatures.beat, sensitivity: audioSensitivity)
             : min(1, audioFeatures.beat * audioSensitivity)
         audioBeat = stale ? audioBeat * exp(-delta / 0.13) : beat
-        for i in spectrum.indices {
-            let target = stale ? 0 : min(1.25, audioFeatures.spectrum[i] * audioSensitivity)
-            let blend = 1 - exp(-delta / 0.028)
-            spectrum[i] += (target - spectrum[i]) * blend
+        for i in 0..<32 {
+            if effect.id == "breathing-ring" {
+                spectrum[i] = stale ? 0 : audioFeatures.spectrum[i]
+            } else {
+                let target = stale ? 0 : min(1.25, audioFeatures.spectrum[i] * audioSensitivity)
+                spectrum[i] += (target - spectrum[i]) * (1 - exp(-delta / 0.028))
+            }
+        }
+        for i in 0..<256 {
+            let target = stale ? 0 : RingLightDynamics.gain(audioFeatures.detailedSpectrum[i], sensitivity: audioSensitivity)
+            let index = 32+i
+            let tau: Float = target > spectrum[index] ? 0.008 : 0.045
+            spectrum[index] += (target-spectrum[index])*(1-exp(-delta/tau))
         }
         audioDrive += delta * (audioLevels.x * 1.5 + audioLevels.y * 2 + audioBeat * 1.4)
     }

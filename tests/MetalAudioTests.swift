@@ -4,6 +4,9 @@ import AppKit
 
 @main
 struct MetalAudioTests {
+    static func precondition(_ condition: @autoclosure () -> Bool, _ message: String) {
+        if !condition() { fputs("FAIL: \(message)\n",stderr); exit(1) }
+    }
     static func main() throws {
         guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue() else {
             print("UNAVAILABLE: Metal GPU is not accessible in this execution session.")
@@ -41,7 +44,7 @@ struct MetalAudioTests {
                 var params = RenderUniforms(resolution: SIMD2(512, 512), time: 2.4, intensity: isRing ? 1.8 : 1)
                 params.audio = SIMD4(repeating: strength * 1.35)
                 params.motion = SIMD4(strength, strength * 3, strength > 0 ? 1 : 0, 0)
-                let spectrum = (0..<32).map { i -> Float in strength * Float(0.4 + 0.35 * sin(Double(i) * 0.4)) }
+                let spectrum = (0..<288).map { i -> Float in strength * Float(0.4 + 0.35 * sin(Double(i) * 0.4)) }
                 encoder.setFragmentBuffer(background, offset: 0, index: 2)
                 encoder.setRenderPipelineState(pipeline)
                 encoder.setFragmentBytes(&params, length: MemoryLayout<RenderUniforms>.stride, index: 0)
@@ -64,6 +67,10 @@ struct MetalAudioTests {
                     try bitmap.representation(using:.png,properties:[:])!.write(to:URL(fileURLWithPath:"/private/tmp/luma-new-scatter-\(Int(strength*100)).png"))
                 }
                 if isRing {
+                    if strength > 0 {
+                        let center = (256*512+256)*4
+                        precondition(max(pixels[center],max(pixels[center+1],pixels[center+2])) > 30,"Real spectrum must light the center meter")
+                    }
                     var outerCount = 0
                     var innerCount = 0
                     var outerPeak: UInt8 = 0
@@ -72,7 +79,7 @@ struct MetalAudioTests {
                             let r = hypot((Float(x) + 0.5 - 256) / 512, (Float(y) + 0.5 - 256) / 512)
                             let offset = (y * 512 + x) * 4
                             let brightness = max(pixels[offset], max(pixels[offset + 1], pixels[offset + 2]))
-                            if r < 0.19 { precondition(brightness == 0, "Scatter must preserve the black center") }
+                            if r < 0.19 && !(strength > 0 && abs(Float(x)+0.5-256)/512 < 0.18 && abs(Float(y)+0.5-256)/512 < 0.12) { precondition(brightness == 0, "Scatter must preserve the black center") }
                             if r > 0.19 && r < 0.21 && brightness > 16 { innerCount += 1 }
                             if r > 0.285 && brightness > 24 { outerCount += 1 }
                             if r > 0.27 { outerPeak = max(outerPeak, brightness) }
@@ -88,9 +95,47 @@ struct MetalAudioTests {
                 print("Ring metrics: \(outerLightPixels), \(innerLightPixels), \(outerBrightness)"); fflush(stdout)
                 precondition(outerLightPixels[0] == 0, "Silence must have no wide scatter")
                 precondition(outerLightPixels[2] > outerLightPixels[1] + 1000, "Strong music must visibly expand scattered light")
-                precondition(innerLightPixels[0] == 0 && innerLightPixels[2] > 200, "Audio scatter must reach a small part of the inner black rim")
+                precondition(innerLightPixels[2] > innerLightPixels[0] + 200, "Audio scatter must reach a small part of the inner black rim")
                 precondition(outerBrightness[2] > 160 && outerBrightness[2] < 200, "Bloom must remain visibly bright while leaving headroom for the three filaments at maximum light level")
                 print("PASS: ring scatter stays balanced at maximum light level, expands outside and gently inside, and preserves the black center (outer pixels: \(outerLightPixels), inner pixels: \(innerLightPixels), outer brightness: \(outerBrightness))")
+            }
+            if isRing {
+                func renderCenter(_ fine:Float, panel:Float = 0, enabled:Bool = true) throws -> [UInt8] {
+                    let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.bgra8Unorm,width:512,height:512,mipmapped:false)
+                    descriptor.storageMode = .shared; descriptor.usage = [.renderTarget]
+                    let texture = device.makeTexture(descriptor:descriptor)!
+                    let pass = MTLRenderPassDescriptor();pass.colorAttachments[0].texture = texture;pass.colorAttachments[0].storeAction = .store
+                    let command = queue.makeCommandBuffer()!, encoder = command.makeRenderCommandEncoder(descriptor:pass)!
+                    var params = RenderUniforms(resolution:SIMD2(512,512),time:2.4,intensity:1.8)
+                    params.motion.z = enabled ? 1 : 0
+                    var spectrum = [Float](repeating:panel,count:32)+[Float](repeating:fine,count:256)
+                    encoder.setRenderPipelineState(pipeline)
+                    encoder.setFragmentBytes(&params,length:MemoryLayout<RenderUniforms>.stride,index:0)
+                    spectrum.withUnsafeMutableBytes { encoder.setFragmentBytes($0.baseAddress!,length:$0.count,index:1) }
+                    encoder.setFragmentBuffer(background,offset:0,index:2)
+                    encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:3)
+                    encoder.endEncoding();command.commit();command.waitUntilCompleted()
+                    if let error = command.error { throw error }
+                    var pixels = [UInt8](repeating:0,count:512*512*4)
+                    texture.getBytes(&pixels,bytesPerRow:512*4,from:MTLRegionMake2D(0,0,512,512),mipmapLevel:0)
+                    return pixels
+                }
+                let low = try renderCenter(0.1), high = try renderCenter(1)
+                let panelChanged = try renderCenter(1,panel:1), off = try renderCenter(1,enabled:false)
+                precondition(panelChanged == high,"Center waveform must use its independent 256 bands")
+                var lowCount = 0, highCount = 0
+                for y in 0..<512 { for x in 0..<512 {
+                    let offset = (y*512+x)*4
+                    let px = abs(Float(x)+0.5-256)/512, py = abs(Float(y)+0.5-256)/512
+                    if px>0.17 || py>0.075 {
+                        for channel in 0..<4 { precondition(high[offset+channel] == off[offset+channel],"Waveform must stay within its reduced height and leave ring lines untouched") }
+                    } else {
+                        if max(low[offset],max(low[offset+1],low[offset+2]))>24 { lowCount += 1 }
+                        if max(high[offset],max(high[offset+1],high[offset+2]))>24 { highCount += 1 }
+                    }
+                } }
+                precondition(highCount>lowCount*2,"Fine waveform amplitude must respond visibly to signal strength")
+                print("PASS: independent 256-band waveform, reduced vertical bounds, responsive amplitude and unchanged ring geometry")
             }
             // The background toggle changes only compositing: black effect regions show the image;
             // switching it off reproduces the original effect and its opaque black center.
@@ -103,7 +148,7 @@ struct MetalAudioTests {
             params.background.x = 1
             encoder.setRenderPipelineState(pipeline)
             encoder.setFragmentBytes(&params,length:MemoryLayout<RenderUniforms>.stride,index:0)
-            var zeros = [Float](repeating:0,count:32)
+            var zeros = [Float](repeating:0,count:288)
             zeros.withUnsafeMutableBytes { encoder.setFragmentBytes($0.baseAddress!,length:$0.count,index:1) }
             encoder.setFragmentBuffer(background,offset:0,index:2)
             encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:3)

@@ -2,6 +2,9 @@
 from pathlib import Path
 import os,sys,subprocess
 r=Path(__file__).resolve().parents[2]
+sys.path.insert(0,str(r/"scripts"))
+from background_asset import generate as generate_background
+generate_background()
 zig=os.environ.get('ZIG','zig')
 out=r/'dist/windows';out.mkdir(parents=True,exist_ok=True)
 subprocess.run([sys.executable,str(r/'scripts/package-windows-icon.py')],check=True)

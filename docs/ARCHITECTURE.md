@@ -1,6 +1,6 @@
 # LightMotion 架构
 
-更新日期：2026-12-07。版本、产物与验证范围以[交付记录](RELEASE.md)为准；视觉目标与实现差异见[特效需求](../design/effects/特效需求.md)，音频参数见[信号说明](../design/effects/信号采集说明.md)。
+更新日期：2026-12-08。版本、产物与验证范围以[交付记录](RELEASE.md)为准；视觉目标与实现差异见[特效需求](../design/effects/特效需求.md)，音频参数见[信号说明](../design/effects/信号采集说明.md)。
 
 ## 目标与边界
 
@@ -57,7 +57,7 @@ float3 renderEffect(float2 pixel, float2 size, float time,
 
 | 后端 | CPU 基础参数 | 音频输入 |
 | --- | --- | --- |
-| Apple Metal | 64 字节：基础 16 字节，audio / motion / background 各 16 字节 | 32 个 Float 的频谱另绑 fragment buffer(1)，背景另绑 buffer(2)；macOS Core Audio Tap 与 iOS 27+ ScreenCaptureKit 采集 |
+| Apple Metal | 64 字节：基础 16 字节，audio / motion / background 各 16 字节 | 288 个 Float（32 段面板 + 256 段中心）另绑 fragment buffer(1)，背景另绑 buffer(2)；macOS Core Audio Tap 与 iOS 27+ ScreenCaptureKit 采集 |
 | Android Vulkan | 64 字节 push constants：基础 / audio / motion / background | Activity 从平台采集接口接收分析结果，经 JNI 逐帧传给 shader |
 | Windows D3D12 | 32 字节参数：resolution / time / intensity / background | 生成入口传零 audio / motion |
 
@@ -67,11 +67,11 @@ float3 renderEffect(float2 pixel, float2 size, float time,
 
 每个生成着色器单独编译，公共函数以 `fx` 为前缀，效果间不共享可变全局状态。纯黑背景是视觉目标；极光流带当前仍在着色器中加入深色底光。
 
-静态背景源为 `design/imgs/bg.png`。`scripts/background_asset.py` 由共享生成器调用，将 8 位 RGB/RGBA PNG 无损转换为小端宽高头与 RGBA 像素缓冲；生成文件忽略版本控制。Metal 绑定 buffer(2)，Vulkan 使用只读 storage buffer 描述符，D3D12 使用根 SRV；缓冲只在初始化上传一次，交换链重建时复用。`design/shaders/background.shader` 统一居中等比铺满、双线性采样和屏幕混合公式。背景不参与音频、几何或转速，关闭时直接输出原效果颜色。Windows 资源 102 内嵌背景，Apple 以 Background 目录打包，Android 以 assets 打包。
+静态背景源为 `design/imgs/bg.png`。`scripts/background_asset.py` 由共享生成器调用，将 8 位 RGB/RGBA PNG 无损转换为小端宽高头与 RGBA 像素缓冲；生成文件忽略版本控制。Metal 绑定 buffer(2)，Vulkan 使用只读 storage buffer 描述符，另以每帧独立的 1,152 字节频谱缓冲避免 CPU/GPU 读写冲突，D3D12 使用根 SRV；缓冲只在初始化上传一次，交换链重建时复用。`design/shaders/background.shader` 统一居中等比铺满、双线性采样和屏幕混合公式。背景不参与音频、几何或转速，关闭时直接输出原效果颜色。Windows 资源 102 内嵌背景，Apple 以 Background 目录打包，Android 以 assets 打包。
 
 ## 界面与播放
 
-主页面只覆盖效果、可选背景和左下角设置按钮；“显示背景”默认勾选，音乐律动图标开关集中于面板。macOS、iOS、Android 使用约 0.5 的面板背景 alpha；Windows 对整个子面板应用 `128/255` 的 alpha，控件也会变透明。窗口标题栏等系统装饰仍由平台管理。
+主页面只覆盖效果、可选背景和左下角设置按钮；“显示背景”默认勾选；面板顺序为效果、光强、灵敏度、音乐律动图标、显示背景、原 32 段频谱，移除小字提示，采集状态保留在辅助功能描述或 tooltip。macOS、iOS、Android 使用约 0.5 的面板背景 alpha；Windows 对整个子面板应用 `128/255` 的 alpha，控件也会变透明。窗口标题栏等系统装饰仍由平台管理。
 
 启动默认播放，移除用户暂停状态、按钮及快捷键。切换效果复用设备和命令队列，重置该效果播放时间，保留光强及背景状态；进入后台、遮挡或窗口失活时按各平台生命周期停止持续提交。macOS 默认光强 1.8，其他平台默认 1.0，用户范围均为 0.3–1.8。
 
@@ -91,13 +91,13 @@ Windows 的窗口线程持有播放状态和渲染器，首次选择同步编译
 
 IO 回调只尝试非阻塞锁并写入有界 Float32 PCM 缓冲，无法取得锁时丢弃可视化样本。多声道选择能量较高的声道，避免反相立体声相加抵消。FFT 和主线程通知都在 IO 回调之外执行；PCM 不写文件、不上传。
 
-`SpectrumAnalyzer` 复用 Hann 窗和 FFT 工作缓冲，计算 2048 点 FFT、整体与分频能量、32 段频谱及瞬态包络。特征发布合并，主线程最多保留一个待处理通知。`AudioReactiveController` 通过会话 token 拒绝已停止会话的迟到回调。
+`SpectrumAnalyzer` 复用 Hann 窗和 FFT 工作缓冲，计算 2048 点 FFT、整体与分频能量、32 段面板频谱、独立 256 段细频谱及瞬态包络。特征发布合并，主线程最多保留一个待处理通知。`AudioReactiveController` 通过会话 token 拒绝已停止会话的迟到回调。
 
 输出设备或 Tap 格式改变时，先释放 IOProc、聚合设备和 Tap，再按新格式重建并复位分析状态。停止异步排队，进程退出时等待有序释放；不改变系统默认输出设备。
 
 `audio = (整体, 低频, 中频, 高频)`；`motion = (鼓点, 音乐累计时间, 开关, 角度频谱)`。生命光环对每个即时 rawLevels 维护 350 ms 局部响度均值与 800 ms 衰减峰值，以 35% 持续强度和 65% 正向起伏混合；灵敏度使用有理增益曲线，不把不同强度硬截成同一满值。持续声音保留适度底光、起伏仍能展开。上升时间常数为 8–16 ms，下降采用初速度 3、加速度 45 的匀加速收光，不叠加分析器 190 ms 电平衰减；其他效果读取平滑 levels，渲染跟随为 28 ms。FFT 与采集调度仍会增加实际延迟。
 
-`motion.y` 通过积分整体能量、低频和鼓点计算；极光流带读取它，生命光环不读取。关闭音频清零能量、鼓点和频谱，但保留累计时间。后台期间采集和前台服务可继续运行，返回时根据时间戳淘汰过期视觉信号。具体参数与公式以[信号说明](../design/effects/信号采集说明.md)为准。
+`motion.y` 通过积分整体能量、低频和鼓点计算；极光流带读取它，生命光环不读取。关闭音频清零能量、鼓点和频谱，但保留累计时间。后台期间采集和前台服务可继续运行，返回时根据时间戳淘汰过期视觉信号。生命光环中心波形读取独立 256 段实时频谱：35–14,000 Hz 对数细分频段，在各段边界内累计 FFT 能量并按 Hann 增益归一化；不继承面板 160 ms 衰减。渲染端 8 ms 上升、45 ms 回落并使用灵敏度柔和增益，着色器绘制黄橙上半部与黄绿下半部的细密尖峰，宽为短边 0.34、高不超过 0.150，完全位于环内。中心使用随频率平滑变化的增益 0.62 / 0.78 / 0.92，再乘整体 0.94，输入经 `smoothstep(0.035,0.98,x)` 和 1.35 次幂映射高度；去掉原先向满幅推高的指数映射，且不按每帧最大值归一化。面板仍用原 32 段分析与颜色；音频关闭时隐藏中心波形。具体参数与公式以[信号说明](../design/effects/信号采集说明.md)为准。
 
 ## iOS 音频链路
 

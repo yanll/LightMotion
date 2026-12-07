@@ -12,7 +12,6 @@ final class EffectsWindowController: NSWindowController, NSWindowDelegate {
     private let effectPicker = NSPopUpButton(frame: .zero, pullsDown: false)
     private let intensitySlider = NSSlider(value: 1.8, minValue: 0.3, maxValue: 1.8, target: nil, action: nil)
     private let audioButton = NSButton(title: "", target: nil, action: nil)
-    private let audioStatus = NSTextField(wrappingLabelWithString: "点击波形图标启用音乐律动")
     private let sensitivitySlider = NSSlider(value: 1.5, minValue: 0.5, maxValue: 2.5, target: nil, action: nil)
     private let spectrumMeter = SpectrumMeterView(frame: .zero)
 
@@ -44,7 +43,7 @@ final class EffectsWindowController: NSWindowController, NSWindowDelegate {
             guard let self = self else { return }
             self.renderer.audioEnabled = enabled
             self.updateAudioButton(enabled)
-            self.audioStatus.stringValue = message
+            self.audioButton.toolTip = message
             self.sensitivitySlider.isEnabled = enabled
             if !enabled { self.spectrumMeter.values = Array(repeating: 0, count: 32) }
         }
@@ -89,14 +88,12 @@ final class EffectsWindowController: NSWindowController, NSWindowDelegate {
         backgroundCheckbox.state = renderer.backgroundEnabled ? .on : .off
         backgroundCheckbox.target = self; backgroundCheckbox.action = #selector(backgroundChanged)
         updateAudioButton(false)
-        audioStatus.font = .systemFont(ofSize: 11)
-        audioStatus.textColor = .secondaryLabelColor
         sensitivitySlider.isEnabled = false
         sensitivitySlider.target = self; sensitivitySlider.action = #selector(sensitivityChanged(_:))
 
         let intensityRow = labeledRow("光强", intensitySlider)
-        let sensitivityRow = labeledRow("音乐灵敏度", sensitivitySlider)
-        let stack = NSStackView(views: [heading, effectPicker, backgroundCheckbox, intensityRow, labeledRow("音乐律动", audioButton), audioStatus, sensitivityRow, spectrumMeter])
+        let sensitivityRow = labeledRow("灵敏度", sensitivitySlider)
+        let stack = NSStackView(views: [heading, effectPicker, intensityRow, sensitivityRow, labeledRow("音乐律动", audioButton), backgroundCheckbox, spectrumMeter])
         stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = 8
         stack.translatesAutoresizingMaskIntoConstraints = false
         settingsPanel.addSubview(stack)
@@ -105,7 +102,6 @@ final class EffectsWindowController: NSWindowController, NSWindowDelegate {
             settingsButton.bottomAnchor.constraint(equalTo:content.bottomAnchor,constant:-18),
             settingsButton.widthAnchor.constraint(equalToConstant:36),settingsButton.heightAnchor.constraint(equalToConstant:36),
             audioButton.widthAnchor.constraint(equalToConstant:36),audioButton.heightAnchor.constraint(equalToConstant:36),
-            audioStatus.widthAnchor.constraint(equalToConstant:270),
             settingsPanel.leadingAnchor.constraint(equalTo:content.leadingAnchor,constant:16),
             settingsPanel.bottomAnchor.constraint(equalTo:settingsButton.topAnchor,constant:-10),
             settingsPanel.widthAnchor.constraint(equalToConstant:300),

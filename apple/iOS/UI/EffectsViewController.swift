@@ -10,11 +10,10 @@ final class EffectsViewController: UIViewController {
     private let intensitySlider = UISlider()
     private let audioButton = UIButton(type: .system)
     private let backgroundSwitch = UISwitch()
-    private let audioStatus = UILabel()
+    private let spectrumMeter = SpectrumMeterView(frame: .zero)
     private let sensitivitySlider = UISlider()
     private var audioCapture: (any AudioSignalCapture)?
     private var audioSession = UUID()
-    private var lastMeterUpdate: TimeInterval = 0
     private var active = true
 
     override var prefersStatusBarHidden: Bool { true }
@@ -89,26 +88,22 @@ final class EffectsViewController: UIViewController {
         backgroundLabel.text = "显示背景"; backgroundLabel.textColor = .white
         let backgroundRow = UIStackView(arrangedSubviews: [backgroundLabel, backgroundSwitch])
         backgroundRow.axis = .horizontal; backgroundRow.alignment = .center; backgroundRow.spacing = 12
-        audioStatus.font = .systemFont(ofSize: 11)
-        audioStatus.textColor = UIColor(white: 0.8, alpha: 1)
-        audioStatus.numberOfLines = 0
-        audioStatus.text = "允许屏幕共享后，可分析系统播放音频"
         if #unavailable(iOS 27.0) {
             audioButton.isEnabled = false
-            audioStatus.text = "系统音频律动需要 iOS 27 或更新版本"
+            audioButton.accessibilityHint = "系统音频律动需要 iOS 27 或更新版本"
         }
         sensitivitySlider.minimumValue = 0.5
         sensitivitySlider.maximumValue = 2.5
         sensitivitySlider.value = renderer.audioSensitivity
         sensitivitySlider.isEnabled = false
-        sensitivitySlider.accessibilityLabel = "音乐灵敏度"
+        sensitivitySlider.accessibilityLabel = "灵敏度"
         sensitivitySlider.addTarget(self, action: #selector(sensitivityChanged), for: .valueChanged)
         let sensitivityLabel = UILabel()
-        sensitivityLabel.text = "音乐灵敏度"; sensitivityLabel.textColor = .white
+        sensitivityLabel.text = "灵敏度"; sensitivityLabel.textColor = .white
         sensitivityLabel.font = .systemFont(ofSize: 12)
         let sensitivityRow = UIStackView(arrangedSubviews: [sensitivityLabel, sensitivitySlider])
         sensitivityRow.axis = .horizontal; sensitivityRow.alignment = .center; sensitivityRow.spacing = 12
-        let stack = UIStackView(arrangedSubviews: [heading, effectPicker, backgroundRow, sliderRow, audioRow, audioStatus, sensitivityRow])
+        let stack = UIStackView(arrangedSubviews: [heading, effectPicker, sliderRow, sensitivityRow, audioRow, backgroundRow, spectrumMeter])
         stack.axis = .vertical; stack.alignment = .fill; stack.spacing = 14
         stack.translatesAutoresizingMaskIntoConstraints = false
         settingsPanel.addSubview(stack)
@@ -119,6 +114,7 @@ final class EffectsViewController: UIViewController {
             settingsButton.bottomAnchor.constraint(equalTo: safe.bottomAnchor, constant: -14),
             settingsButton.widthAnchor.constraint(equalToConstant: 44),
             settingsButton.heightAnchor.constraint(equalToConstant: 44),
+            spectrumMeter.heightAnchor.constraint(equalToConstant: 22),
             audioButton.widthAnchor.constraint(equalToConstant: 44),
             audioButton.heightAnchor.constraint(equalToConstant: 44),
             settingsPanel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
@@ -162,7 +158,7 @@ final class EffectsViewController: UIViewController {
         renderer.audioFeatures = .silent
         guard enable else {
             sensitivitySlider.isEnabled = false
-            audioStatus.text = "系统音频已关闭"
+            spectrumMeter.values = Array(repeating: 0, count: 32)
             return
         }
         guard #available(iOS 27.0, *) else {
@@ -177,17 +173,13 @@ final class EffectsViewController: UIViewController {
             self.renderer.audioEnabled = enabled
             self.updateAudioButton(enabled)
             self.sensitivitySlider.isEnabled = enabled
-            self.audioStatus.text = message
-            if !enabled { self.renderer.audioFeatures = .silent }
+            self.audioButton.accessibilityHint = message
+            if !enabled { self.renderer.audioFeatures = .silent; self.spectrumMeter.values = Array(repeating: 0, count: 32) }
         }
         capture.onFeatures = { [weak self] features in
             guard let self, self.audioSession == token, self.audioButton.isSelected else { return }
             self.renderer.audioFeatures = features
-            // A compact signal meter makes permission success and silence distinguishable.
-            if features.timestamp - self.lastMeterUpdate >= 0.15 {
-                self.lastMeterUpdate = features.timestamp
-                self.audioStatus.text = String(format: "低频 %d%% · 中频 %d%% · 高频 %d%%", Int(features.levels.y * 100), Int(features.levels.z * 100), Int(features.levels.w * 100))
-            }
+            self.spectrumMeter.values = features.spectrum
         }
         capture.start()
     }
@@ -215,5 +207,26 @@ final class EffectsViewController: UIViewController {
     deinit {
         audioCapture?.shutdown()
         NotificationCenter.default.removeObserver(self)
+    }
+}
+
+/// Original 32-band panel meter; independent from the fine center waveform.
+private final class SpectrumMeterView: UIView {
+    var values = [Float](repeating: 0, count: 32) { didSet { setNeedsDisplay() } }
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        isAccessibilityElement = true
+        accessibilityLabel = "实时系统音频频谱"
+    }
+    required init?(coder: NSCoder) { fatalError("Use init(frame:)") }
+    override func draw(_ rect: CGRect) {
+        let width = bounds.width / 32
+        for index in 0..<32 {
+            let value = CGFloat(values[index])
+            let height = max(2, value * bounds.height)
+            UIColor(hue: 0.48 + CGFloat(index) / 100, saturation: 0.64, brightness: 0.94, alpha: 0.35 + value * 0.65).setFill()
+            UIBezierPath(roundedRect: CGRect(x: CGFloat(index) * width, y: (bounds.height-height)/2, width: max(1,width-1.2), height: height), cornerRadius: 0.8).fill()
+        }
     }
 }

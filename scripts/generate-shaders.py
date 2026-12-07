@@ -44,6 +44,7 @@ VertexOut VSMain(uint id : SV_VertexID) {
  VertexOut o; o.position=float4(p[id],0,1); return o;
 }
 '''
+spectrum_common = (ROOT / 'design/shaders/spectrum.shader').read_text()
 background_common = (ROOT / 'design/shaders/background.shader').read_text()
 # Metal buffers are passed explicitly through helper functions; GLSL/HLSL use global bindings.
 metal_background = background_common.replace('float3 fxBackgroundColor(float2 pixel, float2 size, float2 imageSize)',
@@ -60,9 +61,9 @@ native_background = """float3 fxBackgroundPixel(int x,int y) {
 """ + background_common
 hlsl_sources = []
 for effect in effects:
-    body = common + '\n' + (ROOT / f"design/effects/{effect['id']}.shader").read_text()
+    body = '#define FX_CENTER_SPECTRUM ' + ('1' if effect['id'] == 'breathing-ring' else '0') + '\n' + common + '\n' + (ROOT / f"design/effects/{effect['id']}.shader").read_text()
     assert 'float3 renderEffect(' in body, f"Missing renderEffect: {effect['id']}"
-    emit(f"apple/Resources/Effects/{effect['shader']}.metal", metal_header + metal_background + body + '''
+    emit(f"apple/Resources/Effects/{effect['shader']}.metal", metal_header + metal_background + spectrum_common + body + '''
 fragment float4 effectFragment(VertexOut in [[stage_in]],constant Uniforms& u [[buffer(0)]], constant float* spectrum [[buffer(1)]], device const uint* bgPixels [[buffer(2)]]) {
  float2 p=in.position.xy-u.resolution*0.5;
  float index=fract(atan2(p.y,p.x)/6.2831853+0.5)*32.0;
@@ -71,23 +72,26 @@ fragment float4 effectFragment(VertexOut in [[stage_in]],constant Uniforms& u [[
  float4 motion=u.motion; motion.w=band;
  float3 color=renderEffect(in.position.xy,u.resolution,u.time,u.intensity,u.audio,motion);
  if(u.background.x>0.5) color=fxOverBackground(color,fxBackgroundColor(in.position.xy,u.resolution,float2(bgPixels[0],bgPixels[1]),bgPixels));
+ if(u.motion.z>0.5 && FX_CENTER_SPECTRUM!=0) color=fxSpectrumOverlay(color,in.position.xy,u.resolution,spectrum[32+fxSpectrumIndex(in.position.xy,u.resolution)]);
  return float4(color,1);
 }
 ''')
-    glsl = (native_background + body).replace('atan2(', 'atan(').replace('float2', 'vec2').replace('float3', 'vec3').replace('float4', 'vec4')
+    glsl = (native_background + spectrum_common + body).replace('atan2(', 'atan(').replace('float2', 'vec2').replace('float3', 'vec3').replace('float4', 'vec4')
     emit(f"android/app/src/main/shaders/{effect['id']}.frag", '''#version 450
 #define FX_PIXEL_Y_DOWN 0
 layout(push_constant) uniform Params { vec2 resolution; float time; float intensity; vec4 audio; vec4 motion; vec4 background; } u;
 layout(set=0,binding=0,std430) readonly buffer BackgroundPixels { uint bgPixels[]; };
+layout(set=0,binding=1,std430) readonly buffer SpectrumValues { float spectrum[]; };
 layout(location=0) out vec4 outColor;
 ''' + glsl + '''
 void main() {
  vec3 color=renderEffect(gl_FragCoord.xy,u.resolution,u.time,u.intensity,u.audio,u.motion);
  if(u.background.x>0.5) color=fxOverBackground(color,fxBackgroundColor(gl_FragCoord.xy,u.resolution,vec2(bgPixels[0],bgPixels[1])));
+ if(u.motion.z>0.5 && FX_CENTER_SPECTRUM!=0) color=fxSpectrumOverlay(color,gl_FragCoord.xy,u.resolution,spectrum[32+fxSpectrumIndex(gl_FragCoord.xy,u.resolution)]);
  outColor=vec4(color,1);
 }
 ''')
-    hlsl = hlsl_header + (native_background + body).replace('fract(', 'frac(') + '''
+    hlsl = hlsl_header + (native_background + spectrum_common + body).replace('fract(', 'frac(').replace('mix(', 'lerp(') + '''
 float4 PSMain(VertexOut v) : SV_TARGET {
  float3 color=renderEffect(v.position.xy,resolution,time,intensity,float4(0.0,0.0,0.0,0.0),float4(0.0,0.0,0.0,0.0));
  if(background.x>0.5) color=fxOverBackground(color,fxBackgroundColor(v.position.xy,resolution,float2(bgPixels[0],bgPixels[1])));

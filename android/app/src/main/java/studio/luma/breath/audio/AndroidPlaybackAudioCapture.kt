@@ -154,13 +154,18 @@ internal class AndroidPlaybackAudioCapture(
                     previousSpectrum[band] = level
                     smoothSpectrum[band] = follow(smoothSpectrum[band], level, dt, 0.016f, 0.16f)
                 }
+                val detailed = FloatArray(256) { index ->
+                    val lower = 35.0*Math.pow(400.0,index/256.0)
+                    val upper = 35.0*Math.pow(400.0,(index+1)/256.0)
+                    compress(bandAmplitude(bins,lower,min(upper,SAMPLE_RATE*0.48))*4f,gate)
+                }
                 flux /= 32f
                 if (now - lastBeat > 190_000_000L && rawLevels[0] > 0.12f && flux > max(0.035f, fluxAverage * 1.85f)) {
                     beat = 1f
                     lastBeat = now
                 } else beat *= exp(-dt / 0.17f)
                 fluxAverage += (flux - fluxAverage) * (1f - exp(-dt / 0.7f))
-                publish(AudioFeatures(smoothLevels.copyOf(), beat, smoothSpectrum.copyOf(), db, now / 1e9, rawLevels.copyOf()))
+                publish(AudioFeatures(smoothLevels.copyOf(), beat, smoothSpectrum.copyOf(), db, now / 1e9, rawLevels.copyOf(), detailed))
             }
         } catch (_: SecurityException) {
             fail("系统播放音频权限已失效")

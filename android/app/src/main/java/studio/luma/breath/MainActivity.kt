@@ -28,7 +28,9 @@ class MainActivity : Activity() {
     private var settingsPopup: PopupWindow? = null
     private lateinit var audioButton: ImageButton
     private var audioMessage = "点击音乐律动图标启用系统音频"
-    private var audioStatus: TextView? = null
+    private var spectrumMeter: SpectrumMeterView? = null
+    private var sensitivityControl: SeekBar? = null
+    private var spectrumValues = FloatArray(32)
     private var audioSource: AudioSignalSource? = null
     private var projection: MediaProjection? = null
     private var permissionFlowPending = false
@@ -107,23 +109,17 @@ class MainActivity : Activity() {
             }
         }
         panel.addView(picker,LinearLayout.LayoutParams(-1,dp(44)).apply { bottomMargin=dp(8) })
-        panel.addView(CheckBox(this).apply {
+        val backgroundControl = CheckBox(this).apply {
             text = "显示背景"; setTextColor(Color.WHITE)
             isChecked = renderer.backgroundEnabled
             setOnCheckedChangeListener { _, checked -> renderer.setBackgroundEnabled(checked) }
-        },LinearLayout.LayoutParams(-1,dp(44)))
+        }
         (audioButton.parent as? ViewGroup)?.removeView(audioButton)
-        panel.addView(LinearLayout(this).apply {
+        val audioControl = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
             addView(TextView(this@MainActivity).apply { text = "音乐律动"; setTextColor(Color.WHITE) }, LinearLayout.LayoutParams(0,-2,1f))
             addView(audioButton, LinearLayout.LayoutParams(dp(48),dp(48)))
-        }, LinearLayout.LayoutParams(-1,dp(48)))
-        panel.addView(TextView(this).apply {
-            text = audioMessage
-            textSize = 11f
-            setTextColor(Color.LTGRAY)
-            audioStatus = this
-        },LinearLayout.LayoutParams(-1,-2).apply { bottomMargin=dp(8) })
+        }
         panel.addView(TextView(this).apply { text="光强"; textSize=12f; setTextColor(Color.WHITE) })
         panel.addView(SeekBar(this).apply {
             max = 150; progress = ((renderer.intensity-0.3f)*100).toInt()
@@ -136,11 +132,30 @@ class MainActivity : Activity() {
                 override fun onStopTrackingTouch(s:SeekBar?) {}
             })
         },LinearLayout.LayoutParams(-1,dp(40)))
+        panel.addView(TextView(this).apply { text="灵敏度"; textSize=12f; setTextColor(Color.WHITE) })
+        panel.addView(SeekBar(this).apply {
+            max = 200; progress = ((renderer.audioSensitivity-0.5f)*100).toInt()
+            contentDescription = "灵敏度"
+            isEnabled = renderer.audioEnabled
+            sensitivityControl = this
+            progressTintList = android.content.res.ColorStateList.valueOf(cyan)
+            thumbTintList = android.content.res.ColorStateList.valueOf(cyan)
+            setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(s:SeekBar?,p:Int,user:Boolean) { renderer.updateSensitivity(0.5f+p/100f) }
+                override fun onStartTrackingTouch(s:SeekBar?) {}
+                override fun onStopTrackingTouch(s:SeekBar?) {}
+            })
+        },LinearLayout.LayoutParams(-1,dp(40)))
+        panel.addView(audioControl,LinearLayout.LayoutParams(-1,dp(48)))
+        panel.addView(backgroundControl,LinearLayout.LayoutParams(-1,dp(44)))
+        panel.addView(SpectrumMeterView(this).apply {
+            values = spectrumValues.copyOf(); spectrumMeter = this
+        },LinearLayout.LayoutParams(-1,dp(22)))
         settingsPopup = PopupWindow(panel,dp(300),WindowManager.LayoutParams.WRAP_CONTENT,true).apply {
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
             isOutsideTouchable = true
             elevation = dp(8).toFloat()
-            setOnDismissListener { settingsPopup = null; audioStatus = null }
+            setOnDismissListener { settingsPopup = null; spectrumMeter = null; sensitivityControl = null }
             showAtLocation(root,Gravity.BOTTOM or Gravity.START,dp(16),dp(72))
         }
     }
@@ -194,7 +209,11 @@ class MainActivity : Activity() {
                 val source = AndroidPlaybackAudioCapture(activeProjection)
                 audioSource = source
                 source.start(
-                    onFeatures = { features -> if (audioSource === source) renderer.submitAudio(features) },
+                    onFeatures = { features -> if (audioSource === source) {
+                        renderer.submitAudio(features)
+                        spectrumValues = features.spectrum.copyOf()
+                        spectrumMeter?.values = spectrumValues
+                    } },
                     onState = { active, message ->
                         if (audioSource === source) {
                             if (active) renderer.setAudioEnabled(true)
@@ -256,7 +275,9 @@ class MainActivity : Activity() {
             enabled -> "音乐律动已开启，点击关闭"
             else -> "音乐律动已关闭，点击启用"
         }
-        audioStatus?.text = message
+        sensitivityControl?.isEnabled = enabled
+        audioButton.contentDescription = "${audioButton.contentDescription}，$message"
+        if (!enabled) { spectrumValues.fill(0f); spectrumMeter?.values = spectrumValues }
     }
 
     override fun onResume() { super.onResume(); if (::renderer.isInitialized) renderer.setActive(true) }
@@ -267,5 +288,21 @@ class MainActivity : Activity() {
     private companion object {
         const val REQUEST_RECORD_AUDIO = 501
         const val REQUEST_PROJECTION = 502
+    }
+}
+
+/** Original 32-band panel meter; independent from the fine center waveform. */
+private class SpectrumMeterView(context: android.content.Context) : View(context) {
+    var values = FloatArray(32)
+        set(value) { field = value; invalidate() }
+    private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+    override fun onDraw(canvas: android.graphics.Canvas) {
+        val cell = width/32f
+        for (index in 0 until 32) {
+            val value = values[index].coerceIn(0f,1f)
+            val barHeight = maxOf(2f*resources.displayMetrics.density, value*height)
+            paint.color = Color.HSVToColor(((0.35f+value*0.65f)*255).toInt(),floatArrayOf((0.48f+index/100f)*360,0.64f,0.94f))
+            canvas.drawRoundRect(index*cell,(height-barHeight)/2,index*cell+maxOf(1f,cell-1.2f*resources.displayMetrics.density),(height+barHeight)/2,0.8f,0.8f,paint)
+        }
     }
 }
