@@ -1,6 +1,6 @@
 # LightMotion 架构
 
-更新日期：2026-12-03。版本、产物与验证范围以[交付记录](RELEASE.md)为准；视觉目标与实现差异见[特效需求](../design/effects/特效需求.md)，音频参数见[信号说明](../design/effects/信号采集说明.md)。
+更新日期：2026-12-07。版本、产物与验证范围以[交付记录](RELEASE.md)为准；视觉目标与实现差异见[特效需求](../design/effects/特效需求.md)，音频参数见[信号说明](../design/effects/信号采集说明.md)。
 
 ## 目标与边界
 
@@ -16,7 +16,7 @@
 | `design/effects/<id>.shader` | 每种效果的唯一视觉源码 |
 | `design/shaders/common.shader` | 调色、散列、输出映射等公共函数 |
 | `scripts/generate-shaders.py` | 平台着色器、原生效果目录及像素 Y 轴约定 |
-| `apple/Shared/EffectRenderer.swift` | Metal 帧提交、播放时间、光强、音频平滑和参数绑定 |
+| `apple/Shared/EffectRenderer.swift` | Metal 帧提交、播放时间、光强、分频响度均衡、音频包络和参数绑定 |
 | `apple/Shared/Effects/EffectPipelineStore.swift` | 管线编译队列与缓存 |
 | `apple/Shared/Audio/AudioFeatures.swift` | 共享特征快照与 Apple 采集后端接口 |
 | `apple/macOS/UI/EffectsWindowController.swift` | 设置面板、播放、光强、音频开关、灵敏度与频谱 |
@@ -26,7 +26,7 @@
 | `apple/iOS/Audio/IOSSystemAudioCapture.swift` | iOS 27+ 系统共享选择器、音频流与特征发布 |
 | `apple/iOS/UI/EffectsViewController.swift` | UIKit 设置面板、效果选择、播放、光强、系统音频开关、灵敏度与三频指示 |
 | `apple/Resources/Effects/*.metal` | 生成的 Metal 源码资源，运行时编译 |
-| `android/app/src/main/java/.../rendering/` | Choreographer 调度、状态、渲染线程和 JNI 调用 |
+| `android/app/src/main/java/.../rendering/` | Choreographer 调度、状态、渲染线程和 JNI 调用；`RingLightDynamics.kt` 与 Apple 使用相同的分频均衡公式 |
 | `android/app/src/main/java/.../audio/AudioSignalSource.kt` | Android 特征快照及平台采集接口 |
 | `android/app/src/main/java/.../audio/AndroidPlaybackAudioCapture.kt` | MediaProjection 回放采集、FFT 与信号分析 |
 | `android/app/src/main/java/.../audio/AudioProjectionService.kt` | 投影授权后的前台服务保活与生命周期 |
@@ -63,7 +63,7 @@ float3 renderEffect(float2 pixel, float2 size, float time,
 
 生成器为 Metal / HLSL 定义 `FX_PIXEL_Y_DOWN=1`，GLSL 为 0。生命光环据此统一角度方向，使用 `ringAngle = a + time × rotationSpeed`。三环角速度为 0.044、0.064、0.032 弧度/秒，以播放时间独立驱动；音频不修改这三个值。
 
-生命光环的三环基础半径统一为短边的 0.244，不按环序号错开半径；不同相位的 3、7、11 阶整数谐波形成交织，圆周接缝在公式上连续。低、中、高频影响各自环的波形和半径，不影响单环亮度；同一缓慢呼吸因子作用于全部三环。极光流带还使用整体能量、鼓点和音乐累计时间。
+生命光环的三环基础半径统一为短边的 0.244，不按环序号错开半径；不同相位的 3、7、11 阶整数谐波形成交织，波浪幅度在上一版基础上加倍（最大径向偏移不超过短边的 0.0206），圆周接缝在公式上连续。音频不参与生命光环的几何或转速计算；低、中、高频的即时 `rawLevels` 分别调制对应环线周围散射光的宽度与亮度，鼓点的三次方叠加短促亮度跳动，线芯亮度保持一致；同一缓慢呼吸因子作用于全部三环。生命光环绕过 190 ms 的分析器显示平滑，渲染端以 8–16 ms 上升时间常数跟随；下降从 3 强度单位/秒开始，以 45 强度单位/秒² 加速，精确停在目标，目标立即归零时 200 ms 内收光。外侧散光宽度由 0.002 扩至 0.05，内侧仅扩至 0.018，原始散光系数由零扩至 1.5，三环累加后按最大 RGB 分量软限制到线性光 0.65 以下，保留色相比和线芯对比；散光单独使用 `smoothstep(0.160, 0.215, r)` 渐隐，轻微覆盖内圈边缘，短边 0.160 半径以内保持黑色。线芯与贴线光晕仍使用原 `smoothstep(0.190, 0.207, r)`；静音不叠加音频散光。极光流带还使用整体能量、鼓点和音乐累计时间。
 
 每个生成着色器单独编译，公共函数以 `fx` 为前缀，效果间不共享可变全局状态。纯黑背景是视觉目标；极光流带当前仍在着色器中加入深色底光。
 
@@ -93,7 +93,7 @@ IO 回调只尝试非阻塞锁并写入有界 Float32 PCM 缓冲，无法取得�
 
 输出设备或 Tap 格式改变时，先释放 IOProc、聚合设备和 Tap，再按新格式重建并复位分析状态。停止异步排队，进程退出时等待有序释放；不改变系统默认输出设备。
 
-`audio = (整体, 低频, 中频, 高频)`；`motion = (鼓点, 音乐累计时间, 开关, 角度频谱)`。渲染器先应用灵敏度和上限，再平滑至显示帧率：生命光环的能量起振时间常数为 15–55 ms、回落为 620 ms；其他效果为 28 ms。分析器自身还存在前级平滑，不能把这些数值等同于总延迟或完全恢复时间。
+`audio = (整体, 低频, 中频, 高频)`；`motion = (鼓点, 音乐累计时间, 开关, 角度频谱)`。生命光环对每个即时 rawLevels 维护 350 ms 局部响度均值与 800 ms 衰减峰值，以 35% 持续强度和 65% 正向起伏混合；灵敏度使用有理增益曲线，不把不同强度硬截成同一满值。持续声音保留适度底光、起伏仍能展开。上升时间常数为 8–16 ms，下降采用初速度 3、加速度 45 的匀加速收光，不叠加分析器 190 ms 电平衰减；其他效果读取平滑 levels，渲染跟随为 28 ms。FFT 与采集调度仍会增加实际延迟。
 
 `motion.y` 通过积分整体能量、低频和鼓点计算；极光流带读取它，生命光环不读取。关闭音频清零能量、鼓点和频谱，但保留累计时间。暂停保留视觉音频状态，采集和面板频谱可继续更新。具体参数与公式以[信号说明](../design/effects/信号采集说明.md)为准。
 
@@ -121,4 +121,4 @@ iOS 已使用原 Personal Team 导出可安装的开发 IPA；签名描述文件
 4. 真机验证首次加载、快速切换、暂停、光强、缩放、前后台和音频响应，记录实测帧时间。
 5. 同步文档副本、交付清单与 SHA-256，不用编译结果代替真机验收。
 
-`scripts/test-audio.sh` 的 GPU 测试只验证编译、非空画面和音频参数造成输出差异，不检查旋转方向或闭合轮廓。执行环境无 Metal 设备时返回 77；已有 DSP 测试记录与当前真机验收状态见[交付记录](RELEASE.md)。
+`scripts/test-audio.sh` 验证分析指标、包络与最高灵敏度响度均衡；GPU 测试验证编译、音频差异、最大光强下的散光亮度上限、内圈少量覆盖和中央留黑，不检查旋转方向或闭合轮廓。执行环境无 Metal 设备时返回 77；已有 DSP 测试记录与当前真机验收状态见[交付记录](RELEASE.md)。

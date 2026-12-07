@@ -9,6 +9,47 @@ struct RenderUniforms {
     var motion = SIMD4<Float>.zero
 }
 
+// Track each band's local loudness so sustained music leaves headroom for its accents.
+struct RingLightDynamics {
+    private var average: Float = 0
+    private var peak: Float = 0.06
+
+    static func gain(_ level: Float, sensitivity: Float) -> Float {
+        let x = min(max(level, 0), 1)
+        let gain = min(max(sensitivity, 0.5), 2.5)
+        return x * gain / (1 + (gain - 1) * x)
+    }
+
+    mutating func target(level: Float, sensitivity: Float, delta: Float) -> Float {
+        let level = min(max(level, 0), 1)
+        let dt = max(delta, 0)
+        average += (level - average) * (1 - exp(-dt / 0.35))
+        let accent = max(0, level - average)
+        peak = max(0.06, max(accent, peak * exp(-dt / 0.8)))
+        let contrast = accent / (0.06 + peak)
+        let body = Self.gain(level, sensitivity: sensitivity)
+        let transient = Self.gain(contrast, sensitivity: sensitivity)
+        return 1.35 * (0.35 * body + 0.65 * transient)
+    }
+}
+
+// Shared by macOS and iOS. Falling light accelerates at a constant rate instead of leaving an exponential tail.
+enum RingLightResponse {
+    static func follow(_ current: Float, target: Float, delta: Float, releaseSpeed: inout Float) -> Float {
+        guard delta > 0 else { return current }
+        if target >= current {
+            releaseSpeed = 3
+            let strength = min(max(target / 1.35, 0), 1)
+            let attack: Float = 0.016 - 0.008 * strength
+            return current + (target - current) * (1 - exp(-delta / attack))
+        }
+        let acceleration: Float = 45
+        let step = releaseSpeed * delta + 0.5 * acceleration * delta * delta
+        releaseSpeed += acceleration * delta
+        return max(target, current - step)
+    }
+}
+
 final class EffectRenderer: NSObject, MTKViewDelegate {
     let device: MTLDevice
     let queue: MTLCommandQueue
@@ -24,6 +65,8 @@ final class EffectRenderer: NSObject, MTKViewDelegate {
     var audioEnabled = false
     var audioSensitivity: Float = 1.5
     private var audioLevels = SIMD4<Float>.zero
+    private var audioReleaseSpeed = SIMD4<Float>(repeating: 3)
+    private var ringDynamics = [RingLightDynamics](repeating: RingLightDynamics(), count: 4)
     private var audioBeat: Float = 0
     private var audioDrive: Float = 0
     private var spectrum = [Float](repeating: 0, count: 32)
@@ -58,6 +101,8 @@ final class EffectRenderer: NSObject, MTKViewDelegate {
             case .success(let pipeline):
                 self.pipeline = pipeline
                 self.effect = effect
+                self.audioReleaseSpeed = SIMD4(repeating: 3)
+                for i in self.ringDynamics.indices { self.ringDynamics[i] = RingLightDynamics() }
                 self.elapsed = 0
                 self.lastTick = CACurrentMediaTime()
                 completion(.success(()))
@@ -99,25 +144,28 @@ final class EffectRenderer: NSObject, MTKViewDelegate {
     private func updateAudio(delta: Float) {
         guard audioEnabled else {
             audioLevels = .zero; audioBeat = 0
+            audioReleaseSpeed = SIMD4(repeating: 3)
+            for i in ringDynamics.indices { ringDynamics[i] = RingLightDynamics() }
             for i in spectrum.indices { spectrum[i] = 0 }
             return
         }
         guard running else { return }
         let stale = ProcessInfo.processInfo.systemUptime - audioFeatures.timestamp > 0.25
+        let source = effect.id == "breathing-ring" ? audioFeatures.rawLevels : audioFeatures.levels
         for i in 0..<4 {
-            let target = stale ? 0 : min(1.35, audioFeatures.levels[i] * audioSensitivity)
-            let blend: Float
             if effect.id == "breathing-ring" {
-                let strength = min(max(target / 1.35, 0), 1)
-                let attack = 0.055 - strength * 0.040
-                let timeConstant = target > audioLevels[i] ? attack : 0.62
-                blend = 1 - exp(-delta / timeConstant)
+                let target = ringDynamics[i].target(level: stale ? 0 : source[i], sensitivity: audioSensitivity, delta: delta)
+                audioLevels[i] = RingLightResponse.follow(audioLevels[i], target: target, delta: delta, releaseSpeed: &audioReleaseSpeed[i])
             } else {
-                blend = 1 - exp(-delta / 0.028)
+                let target = stale ? 0 : min(1.35, source[i] * audioSensitivity)
+                audioReleaseSpeed[i] = 3
+                audioLevels[i] += (target - audioLevels[i]) * (1 - exp(-delta / 0.028))
             }
-            audioLevels[i] += (target - audioLevels[i]) * blend
         }
-        audioBeat = stale ? audioBeat * exp(-delta / 0.13) : min(1, audioFeatures.beat * audioSensitivity)
+        let beat = effect.id == "breathing-ring"
+            ? RingLightDynamics.gain(audioFeatures.beat, sensitivity: audioSensitivity)
+            : min(1, audioFeatures.beat * audioSensitivity)
+        audioBeat = stale ? audioBeat * exp(-delta / 0.13) : beat
         for i in spectrum.indices {
             let target = stale ? 0 : min(1.25, audioFeatures.spectrum[i] * audioSensitivity)
             let blend = 1 - exp(-delta / 0.028)

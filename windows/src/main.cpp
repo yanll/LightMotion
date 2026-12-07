@@ -11,9 +11,9 @@
 #include "rendering/D3D12Renderer.h"
 #include "effects.generated.h"
 
-static HWND mainWindow,canvas,settingsButton,settingsPanel,pauseButton,slider,effectPicker;
+static HWND mainWindow,canvas,settingsButton,settingsPanel,audioButton,audioTooltip,slider,effectPicker;
 static D3D12Renderer* renderer=nullptr;
-static bool paused=false,active=true,dirty=true;
+static bool active=true,dirty=true;
 static bool settingsVisible=false;
 static float intensity=1.0f,elapsed=0;
 static size_t selectedEffect=0;
@@ -23,8 +23,6 @@ static std::array<HFONT,2> fonts{};
 static UINT dpi=96;
 static int px(int v){return MulDiv(v,dpi,96);}
 
-static void updatePauseLabel(){if(pauseButton)SetWindowTextW(pauseButton,paused?L"继续播放":L"暂停播放");}
-static void toggle(){paused=!paused;dirty=true;updatePauseLabel();}
 static void selectEffect(size_t index){
     try { if(renderer)renderer->selectEffect(index);selectedEffect=index;elapsed=0;dirty=true; }
     catch(const std::exception& error){if(effectPicker)SendMessageW(effectPicker,CB_SETCURSEL,selectedEffect,0);MessageBoxA(mainWindow,error.what(),"Effect error",MB_ICONERROR);}
@@ -33,11 +31,16 @@ static void layout(){
     RECT rect;GetClientRect(mainWindow,&rect);int w=rect.right,h=rect.bottom;
     if(canvas)MoveWindow(canvas,0,0,w,h,TRUE);
     if(settingsButton)MoveWindow(settingsButton,px(16),h-px(58),px(42),px(42),TRUE);
+    if(audioButton)MoveWindow(audioButton,(w-px(42))/2,h-px(58),px(42),px(42),TRUE);
+    if(audioTooltip){
+        TOOLINFOW info{};info.cbSize=sizeof(info);info.hwnd=mainWindow;info.uId=5;
+        info.rect={(w-px(42))/2,h-px(58),(w+px(42))/2,h-px(16)};
+        SendMessageW(audioTooltip,TTM_NEWTOOLRECTW,0,reinterpret_cast<LPARAM>(&info));
+    }
     if(settingsPanel){
-        MoveWindow(settingsPanel,px(16),std::max(px(16),h-px(382)),px(310),px(314),TRUE);
+        MoveWindow(settingsPanel,px(16),std::max(px(16),h-px(298)),px(310),px(230),TRUE);
         MoveWindow(effectPicker,px(16),px(52),px(278),px(200),TRUE);
-        MoveWindow(pauseButton,px(16),px(104),px(278),px(38),TRUE);
-        MoveWindow(slider,px(16),px(168),px(278),px(34),TRUE);
+        MoveWindow(slider,px(16),px(126),px(278),px(34),TRUE);
     }
     if(renderer){RECT r;GetClientRect(canvas,&r);renderer->resize(r.right,r.bottom);}dirty=true;
 }
@@ -49,8 +52,7 @@ static LRESULT CALLBACK canvasProc(HWND hwnd,UINT msg,WPARAM w,LPARAM l){
 static LRESULT CALLBACK settingsProc(HWND hwnd,UINT msg,WPARAM w,LPARAM l){
     switch(msg){
     case WM_COMMAND:
-        if(LOWORD(w)==1&&HIWORD(w)==BN_CLICKED)toggle();
-        else if(LOWORD(w)==2&&HIWORD(w)==CBN_SELCHANGE)selectEffect(static_cast<size_t>(SendMessageW(effectPicker,CB_GETCURSEL,0,0)));
+        if(LOWORD(w)==2&&HIWORD(w)==CBN_SELCHANGE)selectEffect(static_cast<size_t>(SendMessageW(effectPicker,CB_GETCURSEL,0,0)));
         return 0;
     case WM_HSCROLL:
         if(reinterpret_cast<HWND>(l)==slider){intensity=0.3f+float(SendMessageW(slider,TBM_GETPOS,0,0))/100;dirty=true;}
@@ -69,8 +71,19 @@ static LRESULT CALLBACK windowProc(HWND hwnd,UINT msg,WPARAM w,LPARAM l){
     case WM_COMMAND:
         if(LOWORD(w)==4&&HIWORD(w)==BN_CLICKED){settingsVisible=!settingsVisible;ShowWindow(settingsPanel,settingsVisible?SW_SHOW:SW_HIDE);return 0;}
         return 0;
-    case WM_DRAWITEM:{auto item=reinterpret_cast<DRAWITEMSTRUCT*>(l);if(item->hwndItem==settingsButton){FillRect(item->hDC,&item->rcItem,background);SetBkMode(item->hDC,TRANSPARENT);SetTextColor(item->hDC,RGB(245,247,250));SelectObject(item->hDC,fonts[1]);DrawTextW(item->hDC,L"⚙",-1,&item->rcItem,DT_CENTER|DT_VCENTER|DT_SINGLELINE);return TRUE;}break;}
-    case WM_KEYDOWN:if(w==VK_SPACE&&settingsVisible){toggle();return 0;}break;
+    case WM_DRAWITEM:{
+        auto item=reinterpret_cast<DRAWITEMSTRUCT*>(l);
+        if(item->hwndItem==settingsButton){FillRect(item->hDC,&item->rcItem,background);SetBkMode(item->hDC,TRANSPARENT);SetTextColor(item->hDC,RGB(245,247,250));SelectObject(item->hDC,fonts[1]);DrawTextW(item->hDC,L"⚙",-1,&item->rcItem,DT_CENTER|DT_VCENTER|DT_SINGLELINE);return TRUE;}
+        if(item->hwndItem==audioButton){
+            FillRect(item->hDC,&item->rcItem,background);
+            auto pen=CreatePen(PS_SOLID,px(2),RGB(100,100,100));auto old=SelectObject(item->hDC,pen);
+            int cx=(item->rcItem.left+item->rcItem.right)/2,cy=(item->rcItem.top+item->rcItem.bottom)/2;
+            const int heights[]={4,12,18,10,4};
+            for(int i=0;i<5;++i){int x=cx+px((i-2)*4),half=px(heights[i])/2;MoveToEx(item->hDC,x,cy-half,nullptr);LineTo(item->hDC,x,cy+half);}
+            SelectObject(item->hDC,old);DeleteObject(pen);return TRUE;
+        }
+        break;
+    }
     case WM_CTLCOLORSTATIC:{auto dc=reinterpret_cast<HDC>(w);SetBkColor(dc,RGB(0,0,0));SetTextColor(dc,RGB(235,238,245));return reinterpret_cast<LRESULT>(background);}
     case WM_DESTROY:PostQuitMessage(0);return 0;
     }
@@ -90,6 +103,12 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
         fonts[1]=CreateFontW(-px(24),0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,0,0,CLEARTYPE_QUALITY,0,L"Segoe UI Symbol");
         canvas=CreateWindowW(L"LumaCanvas",L"光影画面",WS_CHILD|WS_VISIBLE,0,0,1,1,mainWindow,nullptr,instance,nullptr);
         settingsButton=CreateWindowW(L"BUTTON",L"",WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_OWNERDRAW,0,0,1,1,mainWindow,reinterpret_cast<HMENU>(4),instance,nullptr);
+        // Windows has no capture backend yet; keep the shared music control visibly unavailable.
+        audioButton=CreateWindowW(L"BUTTON",L"音乐律动（Windows 尚未接入音频采集）",WS_CHILD|WS_VISIBLE|WS_DISABLED|BS_OWNERDRAW,0,0,1,1,mainWindow,reinterpret_cast<HMENU>(5),instance,nullptr);
+        audioTooltip=CreateWindowExW(WS_EX_TOPMOST,TOOLTIPS_CLASSW,nullptr,WS_POPUP|TTS_ALWAYSTIP,0,0,0,0,mainWindow,nullptr,instance,nullptr);
+        TOOLINFOW musicTip{};musicTip.cbSize=sizeof(musicTip);musicTip.uFlags=TTF_SUBCLASS;musicTip.hwnd=mainWindow;musicTip.uId=5;
+        musicTip.lpszText=const_cast<wchar_t*>(L"音乐律动：Windows 尚未接入音频采集");
+        SendMessageW(audioTooltip,TTM_ADDTOOLW,0,reinterpret_cast<LPARAM>(&musicTip));
         settingsPanel=CreateWindowExW(WS_EX_LAYERED,L"LumaSettings",L"设置",WS_CHILD|WS_CLIPCHILDREN,0,0,1,1,mainWindow,nullptr,instance,nullptr);
         SetLayeredWindowAttributes(settingsPanel,0,128,LWA_ALPHA);
         auto heading=CreateWindowW(L"STATIC",L"设置",WS_CHILD|WS_VISIBLE|SS_LEFT,px(16),px(16),px(278),px(26),settingsPanel,nullptr,instance,nullptr);
@@ -98,12 +117,12 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
         SendMessageW(effectPicker,WM_SETFONT,reinterpret_cast<WPARAM>(fonts[0]),TRUE);
         for(const auto& effect:kEffects)SendMessageW(effectPicker,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(effect.name));
         SendMessageW(effectPicker,CB_SETCURSEL,0,0);
-        pauseButton=CreateWindowW(L"BUTTON",L"暂停播放",WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_PUSHBUTTON,0,0,1,1,settingsPanel,reinterpret_cast<HMENU>(1),instance,nullptr);
-        SendMessageW(pauseButton,WM_SETFONT,reinterpret_cast<WPARAM>(fonts[0]),TRUE);
-        auto strength=CreateWindowW(L"STATIC",L"光强",WS_CHILD|WS_VISIBLE|SS_LEFT,px(16),px(146),px(278),px(20),settingsPanel,nullptr,instance,nullptr);
+        auto strength=CreateWindowW(L"STATIC",L"光强",WS_CHILD|WS_VISIBLE|SS_LEFT,px(16),px(104),px(278),px(20),settingsPanel,nullptr,instance,nullptr);
         SendMessageW(strength,WM_SETFONT,reinterpret_cast<WPARAM>(fonts[0]),TRUE);
         slider=CreateWindowW(TRACKBAR_CLASSW,L"光强",WS_CHILD|WS_VISIBLE|WS_TABSTOP|TBS_NOTICKS,0,0,1,1,settingsPanel,nullptr,instance,nullptr);
         SendMessageW(slider,TBM_SETRANGE,TRUE,MAKELONG(0,150));SendMessageW(slider,TBM_SETPOS,TRUE,70);
+        auto audioStatus=CreateWindowW(L"STATIC",L"音乐律动：Windows 尚未接入音频采集",WS_CHILD|WS_VISIBLE|SS_LEFT,px(16),px(178),px(278),px(36),settingsPanel,nullptr,instance,nullptr);
+        SendMessageW(audioStatus,WM_SETFONT,reinterpret_cast<WPARAM>(fonts[0]),TRUE);
         ShowWindow(settingsPanel,SW_HIDE);
         layout();
         D3D12Renderer gpu;RECT r;GetClientRect(canvas,&r);gpu.init(canvas,r.right,r.bottom);renderer=&gpu;
@@ -113,9 +132,9 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             MSG message;while(PeekMessageW(&message,nullptr,0,0,PM_REMOVE)){if(message.message==WM_QUIT){running=false;break;}TranslateMessage(&message);DispatchMessageW(&message);}
             if(!running)break;
             auto now=std::chrono::steady_clock::now();float dt=std::chrono::duration<float>(now-previous).count();previous=now;
-            if(active&&!IsIconic(mainWindow)&&(!paused||dirty)){
-                if(!paused)elapsed+=std::min(dt,0.1f);
-                if(!paused){HANDLE ready=gpu.frameReady();if(MsgWaitForMultipleObjectsEx(1,&ready,100,QS_ALLINPUT,MWMO_INPUTAVAILABLE)==WAIT_OBJECT_0+1)continue;}
+            if(active&&!IsIconic(mainWindow)){
+                elapsed+=std::min(dt,0.1f);
+                {HANDLE ready=gpu.frameReady();if(MsgWaitForMultipleObjectsEx(1,&ready,100,QS_ALLINPUT,MWMO_INPUTAVAILABLE)==WAIT_OBJECT_0+1)continue;}
                 gpu.draw(elapsed,intensity);dirty=false;
             }else{MsgWaitForMultipleObjectsEx(0,nullptr,INFINITE,QS_ALLINPUT,MWMO_INPUTAVAILABLE);previous=std::chrono::steady_clock::now();}
         }

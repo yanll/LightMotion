@@ -81,6 +81,6 @@ final class SpectrumAnalyzer {
         fluxAverage += (flux - fluxAverage) * (1 - exp(-dt / 0.7))
         bassAverage += (raw.y - bassAverage) * (1 - exp(-dt / 0.35))
         previousBass = raw.y
-        return AudioFeatures(levels: levels, beat: beat, spectrum: smoothed, rmsDB: db, timestamp: timestamp)
+        return AudioFeatures(levels: levels, beat: beat, spectrum: smoothed, rmsDB: db, timestamp: timestamp, rawLevels: raw)
     }
 }

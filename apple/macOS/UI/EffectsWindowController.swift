@@ -5,14 +5,13 @@ final class EffectsWindowController: NSWindowController, NSWindowDelegate {
     private var renderer: EffectRenderer!
     private var metalView: MTKView!
     private var active = true
-    private var userPaused = false
     private let audio = AudioReactiveController()
     private let settingsButton = NSButton(title: "", target: nil, action: nil)
     private let settingsPanel = NSView()
     private let effectPicker = NSPopUpButton(frame: .zero, pullsDown: false)
-    private let pauseButton = NSButton(title: "暂停", target: nil, action: nil)
     private let intensitySlider = NSSlider(value: 1.8, minValue: 0.3, maxValue: 1.8, target: nil, action: nil)
-    private let audioButton = NSButton(title: "启用音乐律动", target: nil, action: nil)
+    private let audioButton = NSButton(title: "", target: nil, action: nil)
+    private let audioStatus = NSTextField(wrappingLabelWithString: "点击底部波形图标启用音乐律动")
     private let sensitivitySlider = NSSlider(value: 1.5, minValue: 0.5, maxValue: 2.5, target: nil, action: nil)
     private let spectrumMeter = SpectrumMeterView(frame: .zero)
 
@@ -43,7 +42,9 @@ final class EffectsWindowController: NSWindowController, NSWindowDelegate {
         audio.onState = { [weak self] enabled, message in
             guard let self = self else { return }
             self.renderer.audioEnabled = enabled
-            self.audioButton.title = enabled ? "关闭音乐律动" : message
+            self.updateAudioButton(enabled)
+            self.audioStatus.stringValue = message
+            self.sensitivitySlider.isEnabled = enabled
             if !enabled { self.spectrumMeter.values = Array(repeating: 0, count: 32) }
         }
         audio.onFeatures = { [weak self] features in
@@ -78,14 +79,22 @@ final class EffectsWindowController: NSWindowController, NSWindowDelegate {
         effectPicker.addItems(withTitles: EffectDefinition.all.map(\.name))
         effectPicker.selectItem(at: EffectDefinition.all.firstIndex(of: renderer.effect) ?? 0)
         effectPicker.target = self; effectPicker.action = #selector(effectChanged(_:))
-        pauseButton.target = self; pauseButton.action = #selector(togglePause)
         intensitySlider.target = self; intensitySlider.action = #selector(intensityChanged(_:))
+        audioButton.image = NSImage(systemSymbolName: "waveform", accessibilityDescription: "音乐律动")
+        audioButton.imagePosition = .imageOnly
+        audioButton.bezelStyle = .regularSquare
         audioButton.target = self; audioButton.action = #selector(toggleAudio)
+        audioButton.translatesAutoresizingMaskIntoConstraints = false
+        content.addSubview(audioButton)
+        updateAudioButton(false)
+        audioStatus.font = .systemFont(ofSize: 11)
+        audioStatus.textColor = .secondaryLabelColor
+        sensitivitySlider.isEnabled = false
         sensitivitySlider.target = self; sensitivitySlider.action = #selector(sensitivityChanged(_:))
 
         let intensityRow = labeledRow("光强", intensitySlider)
         let sensitivityRow = labeledRow("音乐灵敏度", sensitivitySlider)
-        let stack = NSStackView(views: [heading, effectPicker, pauseButton, intensityRow, audioButton, sensitivityRow, spectrumMeter])
+        let stack = NSStackView(views: [heading, effectPicker, intensityRow, audioStatus, sensitivityRow, spectrumMeter])
         stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = 8
         stack.translatesAutoresizingMaskIntoConstraints = false
         settingsPanel.addSubview(stack)
@@ -93,9 +102,13 @@ final class EffectsWindowController: NSWindowController, NSWindowDelegate {
             settingsButton.leadingAnchor.constraint(equalTo:content.leadingAnchor,constant:18),
             settingsButton.bottomAnchor.constraint(equalTo:content.bottomAnchor,constant:-18),
             settingsButton.widthAnchor.constraint(equalToConstant:36),settingsButton.heightAnchor.constraint(equalToConstant:36),
+            audioButton.centerXAnchor.constraint(equalTo:content.centerXAnchor),
+            audioButton.bottomAnchor.constraint(equalTo:settingsButton.bottomAnchor),
+            audioButton.widthAnchor.constraint(equalToConstant:36),audioButton.heightAnchor.constraint(equalToConstant:36),
+            audioStatus.widthAnchor.constraint(equalToConstant:270),
             settingsPanel.leadingAnchor.constraint(equalTo:content.leadingAnchor,constant:16),
             settingsPanel.bottomAnchor.constraint(equalTo:settingsButton.topAnchor,constant:-10),
-            settingsPanel.widthAnchor.constraint(equalToConstant:300),settingsPanel.heightAnchor.constraint(equalToConstant:254),
+            settingsPanel.widthAnchor.constraint(equalToConstant:300),settingsPanel.heightAnchor.constraint(equalToConstant:230),
             stack.leadingAnchor.constraint(equalTo:settingsPanel.leadingAnchor,constant:14),
             stack.trailingAnchor.constraint(equalTo:settingsPanel.trailingAnchor,constant:-14),
             stack.topAnchor.constraint(equalTo:settingsPanel.topAnchor,constant:12),
@@ -105,7 +118,6 @@ final class EffectsWindowController: NSWindowController, NSWindowDelegate {
             sensitivitySlider.widthAnchor.constraint(equalToConstant:190),
             spectrumMeter.widthAnchor.constraint(equalToConstant:270),spectrumMeter.heightAnchor.constraint(equalToConstant:22)
         ])
-        audioButton.title = "启用音乐律动"
     }
 
     private func labeledRow(_ title: String, _ control: NSView) -> NSView {
@@ -128,11 +140,16 @@ final class EffectsWindowController: NSWindowController, NSWindowDelegate {
     func snapshot(to url: URL) throws { try renderer.snapshot(to: url, time: 2.4) }
 
     @objc private func toggleSettings() { settingsPanel.isHidden.toggle() }
-    @objc private func togglePause() { userPaused.toggle(); updateState() }
+    private func updateAudioButton(_ enabled: Bool) {
+        audioButton.state = enabled ? .on : .off
+        audioButton.contentTintColor = enabled ? NSColor(red: 0.6, green: 0.93, blue: 0.94, alpha: 1) : .white
+        audioButton.toolTip = enabled ? "关闭音乐律动" : "启用音乐律动"
+        audioButton.setAccessibilityLabel("音乐律动")
+        audioButton.setAccessibilityValue(enabled ? "已开启" : "已关闭")
+    }
     @objc private func toggleAudio() { audio.toggle() }
     @objc private func intensityChanged(_ sender: NSSlider) {
         renderer.intensity = sender.floatValue
-        if userPaused && active { metalView.draw() }
     }
     @objc private func sensitivityChanged(_ sender: NSSlider) { renderer.audioSensitivity = sender.floatValue }
     @objc private func effectChanged(_ sender: NSPopUpButton) {
@@ -151,9 +168,8 @@ final class EffectsWindowController: NSWindowController, NSWindowDelegate {
     }
     private func updateState() {
         guard renderer != nil else { return }
-        renderer.running = active && !userPaused
-        metalView.isPaused = !active || userPaused
-        pauseButton.title = userPaused ? "继续播放" : "暂停播放"
+        renderer.running = active
+        metalView.isPaused = !active
     }
 }
 

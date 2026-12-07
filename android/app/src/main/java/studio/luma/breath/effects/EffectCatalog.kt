@@ -4,7 +4,7 @@ package studio.luma.breath.effects
 data class EffectDefinition(val id: String, val name: String, val description: String)
 object EffectCatalog {
     val all = listOf(
-        EffectDefinition("breathing-ring", "生命光环", "三色光环随音乐频谱轻盈起伏"),
+        EffectDefinition("breathing-ring", "生命光环", "三环交织旋转，散光随音乐收放"),
         EffectDefinition("aurora", "极光流带", "让极光，在指尖缓缓流淌"),
     )
 }

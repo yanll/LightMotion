@@ -7,15 +7,13 @@ final class EffectsViewController: UIViewController {
     private let settingsButton = UIButton(type: .system)
     private let settingsPanel = UIView()
     private let effectPicker = UISegmentedControl(items: EffectDefinition.all.map(\.name))
-    private let pauseButton = UIButton(type: .system)
     private let intensitySlider = UISlider()
-    private let audioSwitch = UISwitch()
+    private let audioButton = UIButton(type: .system)
     private let audioStatus = UILabel()
     private let sensitivitySlider = UISlider()
     private var audioCapture: (any AudioSignalCapture)?
     private var audioSession = UUID()
     private var lastMeterUpdate: TimeInterval = 0
-    private var userPaused = false
     private var active = true
 
     override var prefersStatusBarHidden: Bool { true }
@@ -36,7 +34,6 @@ final class EffectsViewController: UIViewController {
         }
         metalView.preferredFramesPerSecond = UIScreen.main.maximumFramesPerSecond
         configureSettings()
-        userPaused = UIAccessibility.isReduceMotionEnabled
         updateState()
         NotificationCenter.default.addObserver(self, selector: #selector(background), name: UIApplication.didEnterBackgroundNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(foreground), name: UIApplication.willEnterForegroundNotification, object: nil)
@@ -65,13 +62,6 @@ final class EffectsViewController: UIViewController {
         effectPicker.addTarget(self, action: #selector(effectChanged), for: .valueChanged)
         effectPicker.accessibilityLabel = "光影特效"
 
-        var pauseConfig = UIButton.Configuration.tinted()
-        pauseConfig.title = "暂停播放"
-        pauseConfig.baseForegroundColor = .white
-        pauseConfig.baseBackgroundColor = UIColor(white: 0.35, alpha: 1)
-        pauseButton.configuration = pauseConfig
-        pauseButton.addTarget(self, action: #selector(togglePause), for: .touchUpInside)
-
         intensitySlider.minimumValue = 0.3
         intensitySlider.maximumValue = 1.8
         intensitySlider.value = renderer.intensity
@@ -84,21 +74,16 @@ final class EffectsViewController: UIViewController {
         let sliderRow = UIStackView(arrangedSubviews: [strengthLabel, intensitySlider])
         sliderRow.axis = .horizontal; sliderRow.alignment = .center; sliderRow.spacing = 12
 
-        let audioLabel = UILabel()
-        audioLabel.text = "随系统音频动态变化"
-        audioLabel.textColor = .white
-        audioLabel.font = .systemFont(ofSize: 14)
-        audioLabel.adjustsFontSizeToFitWidth = true
-        audioSwitch.accessibilityLabel = audioLabel.text
-        audioSwitch.addTarget(self, action: #selector(audioChanged), for: .valueChanged)
-        let audioRow = UIStackView(arrangedSubviews: [audioLabel, audioSwitch])
-        audioRow.axis = .horizontal; audioRow.alignment = .center; audioRow.spacing = 8
+        audioButton.translatesAutoresizingMaskIntoConstraints = false
+        audioButton.addTarget(self, action: #selector(audioChanged), for: .touchUpInside)
+        updateAudioButton(false)
+        view.addSubview(audioButton)
         audioStatus.font = .systemFont(ofSize: 11)
         audioStatus.textColor = UIColor(white: 0.8, alpha: 1)
         audioStatus.numberOfLines = 0
         audioStatus.text = "允许屏幕共享后，可分析系统播放音频"
         if #unavailable(iOS 27.0) {
-            audioSwitch.isEnabled = false
+            audioButton.isEnabled = false
             audioStatus.text = "系统音频律动需要 iOS 27 或更新版本"
         }
         sensitivitySlider.minimumValue = 0.5
@@ -112,7 +97,7 @@ final class EffectsViewController: UIViewController {
         sensitivityLabel.font = .systemFont(ofSize: 12)
         let sensitivityRow = UIStackView(arrangedSubviews: [sensitivityLabel, sensitivitySlider])
         sensitivityRow.axis = .horizontal; sensitivityRow.alignment = .center; sensitivityRow.spacing = 12
-        let stack = UIStackView(arrangedSubviews: [heading, effectPicker, pauseButton, sliderRow, audioRow, audioStatus, sensitivityRow])
+        let stack = UIStackView(arrangedSubviews: [heading, effectPicker, sliderRow, audioStatus, sensitivityRow])
         stack.axis = .vertical; stack.alignment = .fill; stack.spacing = 14
         stack.translatesAutoresizingMaskIntoConstraints = false
         settingsPanel.addSubview(stack)
@@ -123,6 +108,10 @@ final class EffectsViewController: UIViewController {
             settingsButton.bottomAnchor.constraint(equalTo: safe.bottomAnchor, constant: -14),
             settingsButton.widthAnchor.constraint(equalToConstant: 44),
             settingsButton.heightAnchor.constraint(equalToConstant: 44),
+            audioButton.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            audioButton.bottomAnchor.constraint(equalTo: settingsButton.bottomAnchor),
+            audioButton.widthAnchor.constraint(equalToConstant: 44),
+            audioButton.heightAnchor.constraint(equalToConstant: 44),
             settingsPanel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
             settingsPanel.bottomAnchor.constraint(equalTo: settingsButton.topAnchor, constant: -10),
             settingsPanel.widthAnchor.constraint(equalToConstant: min(320, UIScreen.main.bounds.width - 32)),
@@ -134,29 +123,40 @@ final class EffectsViewController: UIViewController {
     }
 
     @objc private func toggleSettings() { settingsPanel.isHidden.toggle() }
-    @objc private func togglePause() { userPaused.toggle(); updateState() }
     @objc private func strengthChanged() {
         renderer.intensity = intensitySlider.value
-        if userPaused && active { metalView.draw() }
     }
     @objc private func sensitivityChanged() {
         renderer.audioSensitivity = sensitivitySlider.value
-        if userPaused && active { metalView.draw() }
     }
+    private func updateAudioButton(_ enabled: Bool) {
+        audioButton.isSelected = enabled
+        var config = UIButton.Configuration.tinted()
+        config.image = UIImage(systemName: "waveform")
+        config.cornerStyle = .capsule
+        config.baseForegroundColor = enabled ? UIColor(red: 0.6, green: 0.93, blue: 0.94, alpha: 1) : .white
+        config.baseBackgroundColor = enabled ? UIColor(white: 0.4, alpha: 1) : .clear
+        audioButton.configuration = config
+        audioButton.accessibilityLabel = "音乐律动"
+        audioButton.accessibilityValue = enabled ? "已开启" : "已关闭"
+        audioButton.accessibilityHint = enabled ? "轻点关闭系统音频采集" : "轻点授权并启用系统音频采集"
+    }
+
     @objc private func audioChanged() {
+        let enable = !audioButton.isSelected
+        updateAudioButton(enable)
         audioSession = UUID()
         audioCapture?.stop()
         audioCapture = nil
         renderer.audioEnabled = false
         renderer.audioFeatures = .silent
-        guard audioSwitch.isOn else {
+        guard enable else {
             sensitivitySlider.isEnabled = false
             audioStatus.text = "系统音频已关闭"
-            if userPaused && active { metalView.draw() }
             return
         }
         guard #available(iOS 27.0, *) else {
-            audioSwitch.setOn(false, animated: true)
+            updateAudioButton(false)
             return
         }
         let token = audioSession
@@ -165,14 +165,13 @@ final class EffectsViewController: UIViewController {
         capture.onState = { [weak self] enabled, message in
             guard let self, self.audioSession == token else { return }
             self.renderer.audioEnabled = enabled
-            self.audioSwitch.setOn(enabled, animated: true)
+            self.updateAudioButton(enabled)
             self.sensitivitySlider.isEnabled = enabled
             self.audioStatus.text = message
             if !enabled { self.renderer.audioFeatures = .silent }
-            if self.userPaused && self.active { self.metalView.draw() }
         }
         capture.onFeatures = { [weak self] features in
-            guard let self, self.audioSession == token, self.audioSwitch.isOn else { return }
+            guard let self, self.audioSession == token, self.audioButton.isSelected else { return }
             self.renderer.audioFeatures = features
             // A compact signal meter makes permission success and silence distinguishable.
             if features.timestamp - self.lastMeterUpdate >= 0.15 {
@@ -192,19 +191,13 @@ final class EffectsViewController: UIViewController {
                 let alert = UIAlertController(title: "无法载入特效", message: error.localizedDescription, preferredStyle: .alert)
                 alert.addAction(UIAlertAction(title: "好", style: .default))
                 self.present(alert, animated: true)
-            } else if self.userPaused {
-                self.metalView.draw()
             }
         }
     }
 
     private func updateState() {
-        renderer.running = !userPaused && active
-        metalView.isPaused = userPaused || !active
-        var config = pauseButton.configuration
-        config?.title = userPaused ? "继续播放" : "暂停播放"
-        pauseButton.configuration = config
-        if userPaused && active { metalView.draw() }
+        renderer.running = active
+        metalView.isPaused = !active
     }
 
     @objc private func background() { active = false; updateState() }

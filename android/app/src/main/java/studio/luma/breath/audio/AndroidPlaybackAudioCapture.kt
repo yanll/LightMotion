@@ -160,7 +160,7 @@ internal class AndroidPlaybackAudioCapture(
                     lastBeat = now
                 } else beat *= exp(-dt / 0.17f)
                 fluxAverage += (flux - fluxAverage) * (1f - exp(-dt / 0.7f))
-                publish(AudioFeatures(smoothLevels.copyOf(), beat, smoothSpectrum.copyOf(), db, now / 1e9))
+                publish(AudioFeatures(smoothLevels.copyOf(), beat, smoothSpectrum.copyOf(), db, now / 1e9, rawLevels.copyOf()))
             }
         } catch (_: SecurityException) {
             fail("系统播放音频权限已失效")

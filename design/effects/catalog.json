@@ -2,7 +2,7 @@
   {
     "id": "breathing-ring",
     "name": "生命光环",
-    "description": "三色光环随音乐频谱轻盈起伏",
+    "description": "三环交织旋转，散光随音乐收放",
     "shader": "BreathingRing"
   },
   {

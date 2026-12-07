@@ -8,6 +8,8 @@ struct AudioFeatures {
     var spectrum = [Float](repeating: 0, count: 32)
     var rmsDB: Float = -120
     var timestamp: TimeInterval = 0
+    /// Compressed, gated FFT levels before temporal smoothing, for fast light response.
+    var rawLevels = SIMD4<Float>.zero
     static let silent = AudioFeatures()
 }
 

@@ -18,7 +18,12 @@ struct MetalAudioTests {
             descriptor.colorAttachments[0].pixelFormat = .bgra8Unorm
             let pipeline = try device.makeRenderPipelineState(descriptor: descriptor)
             var hashes = [UInt64]()
-            for music in [false, true] {
+            var outerLightPixels = [Int]()
+            var innerLightPixels = [Int]()
+            var outerBrightness = [UInt8]()
+            let isRing = url.lastPathComponent == "BreathingRing.metal"
+            let strengths: [Float] = isRing ? [0, 0.35, 1] : [0, 1]
+            for strength in strengths {
                 let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: 512, height: 512, mipmapped: false)
                 desc.storageMode = .shared; desc.usage = [.renderTarget]
                 let texture = device.makeTexture(descriptor: desc)!
@@ -28,9 +33,11 @@ struct MetalAudioTests {
                 pass.colorAttachments[0].storeAction = .store
                 let command = queue.makeCommandBuffer()!
                 let encoder = command.makeRenderCommandEncoder(descriptor: pass)!
-                var params = RenderUniforms(resolution: SIMD2(512, 512), time: 2.4, intensity: 1)
-                if music { params.audio = SIMD4(0.7, 0.9, 0.55, 0.6); params.motion = SIMD4(0.8, 3, 1, 0) }
-                let spectrum = (0..<32).map { i -> Float in music ? Float(0.4 + 0.35 * sin(Double(i) * 0.4)) : 0 }
+                // Test the ring at the maximum UI light level, including worst-case audio input.
+                var params = RenderUniforms(resolution: SIMD2(512, 512), time: 2.4, intensity: isRing ? 1.8 : 1)
+                params.audio = SIMD4(repeating: strength * 1.35)
+                params.motion = SIMD4(strength, strength * 3, strength > 0 ? 1 : 0, 0)
+                let spectrum = (0..<32).map { i -> Float in strength * Float(0.4 + 0.35 * sin(Double(i) * 0.4)) }
                 encoder.setRenderPipelineState(pipeline)
                 encoder.setFragmentBytes(&params, length: MemoryLayout<RenderUniforms>.stride, index: 0)
                 spectrum.withUnsafeBytes { encoder.setFragmentBytes($0.baseAddress!, length: $0.count, index: 1) }
@@ -43,8 +50,34 @@ struct MetalAudioTests {
                 for value in pixels { hash = (hash ^ UInt64(value)) &* 1099511628211 }
                 precondition(pixels.enumerated().contains { $0.offset % 4 != 3 && $0.element > 100 }, "Render is blank: \(url.lastPathComponent)")
                 hashes.append(hash)
+                if isRing {
+                    var outerCount = 0
+                    var innerCount = 0
+                    var outerPeak: UInt8 = 0
+                    for y in 0..<512 {
+                        for x in 0..<512 {
+                            let r = hypot((Float(x) + 0.5 - 256) / 512, (Float(y) + 0.5 - 256) / 512)
+                            let offset = (y * 512 + x) * 4
+                            let brightness = max(pixels[offset], max(pixels[offset + 1], pixels[offset + 2]))
+                            if r < 0.16 { precondition(brightness == 0, "Scatter must preserve the black center") }
+                            if r > 0.165 && r < 0.19 && brightness > 16 { innerCount += 1 }
+                            if r > 0.32 && brightness > 24 { outerCount += 1 }
+                            if r > 0.30 { outerPeak = max(outerPeak, brightness) }
+                        }
+                    }
+                    outerLightPixels.append(outerCount)
+                    innerLightPixels.append(innerCount)
+                    outerBrightness.append(outerPeak)
+                }
             }
             precondition(hashes[0] != hashes[1], "Audio parameters must change the rendered effect")
+            if isRing {
+                precondition(outerLightPixels[0] == 0, "Silence must have no wide scatter")
+                precondition(outerLightPixels[2] > outerLightPixels[1] + 1000, "Strong music must visibly expand scattered light")
+                precondition(innerLightPixels[0] == 0 && innerLightPixels[2] > 500, "Audio scatter must reach a small part of the inner black rim")
+                precondition(outerBrightness[2] > 160 && outerBrightness[2] < 200, "Bloom must remain visibly bright while leaving headroom for the three filaments at maximum light level")
+                print("PASS: ring scatter stays balanced at maximum light level, expands outside and gently inside, and preserves the black center (outer pixels: \(outerLightPixels), inner pixels: \(innerLightPixels), outer brightness: \(outerBrightness))")
+            }
             print("PASS: \(url.lastPathComponent) compiled, rendered and reacted to audio uniforms")
         }
     }

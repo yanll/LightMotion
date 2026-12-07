@@ -19,14 +19,15 @@ import studio.luma.breath.audio.AndroidPlaybackAudioCapture
 import studio.luma.breath.effects.EffectCatalog
 import studio.luma.breath.rendering.VulkanSurfaceRenderer
 
-/** Keep the effect canvas clear; controls live in the settings popup. */
+/** Auto-playing canvas with settings at bottom left and a music toggle at bottom center. */
 class MainActivity : Activity() {
     private lateinit var renderer: VulkanSurfaceRenderer
     private lateinit var root: FrameLayout
     private lateinit var surfaceView: SurfaceView
     private lateinit var settingsButton: ImageButton
     private var settingsPopup: PopupWindow? = null
-    private var audioSwitch: Switch? = null
+    private lateinit var audioButton: ImageButton
+    private var audioMessage = "点击底部波形图标启用音乐律动"
     private var audioStatus: TextView? = null
     private var audioSource: AudioSignalSource? = null
     private var projection: MediaProjection? = null
@@ -63,6 +64,22 @@ class MainActivity : Activity() {
             leftMargin = dp(16); bottomMargin = dp(16)
         })
 
+        audioButton = ImageButton(this).apply {
+            setImageResource(R.drawable.ic_music_reactive)
+            background = android.graphics.drawable.GradientDrawable().apply {
+                shape = android.graphics.drawable.GradientDrawable.OVAL
+                setColor(Color.TRANSPARENT)
+            }
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            setOnClickListener {
+                if (renderer.audioEnabled) stopAudioCapture("音频律动已关闭") else requestAudioCapture()
+            }
+        }
+        root.addView(audioButton, FrameLayout.LayoutParams(dp(48),dp(48),Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
+            bottomMargin = dp(16)
+        })
+        updateAudioUi(false, audioMessage)
+
         if (Build.VERSION.SDK_INT >= 23) {
             val current = surfaceView.display ?: windowManager.defaultDisplay
             val mode = current.supportedModes.filter { it.physicalWidth==current.mode.physicalWidth && it.physicalHeight==current.mode.physicalHeight }.maxByOrNull { it.refreshRate }
@@ -93,28 +110,12 @@ class MainActivity : Activity() {
             }
         }
         panel.addView(picker,LinearLayout.LayoutParams(-1,dp(44)).apply { bottomMargin=dp(8) })
-        panel.addView(Switch(this).apply {
-            text = "随音频动态变化"
-            setTextColor(Color.WHITE)
-            isChecked = renderer.audioEnabled
-            contentDescription = "随音频动态变化"
-            setOnCheckedChangeListener { _, checked ->
-                if (checked) requestAudioCapture() else stopAudioCapture("音频律动已关闭")
-            }
-            audioSwitch = this
-        },LinearLayout.LayoutParams(-1,dp(44)))
         panel.addView(TextView(this).apply {
-            text = if (renderer.audioEnabled) "正在分析系统播放音频" else "启用后需允许录音与屏幕共享"
+            text = audioMessage
             textSize = 11f
             setTextColor(Color.LTGRAY)
             audioStatus = this
         },LinearLayout.LayoutParams(-1,-2).apply { bottomMargin=dp(8) })
-        val pause = Button(this).apply {
-            isAllCaps = false; text = if(renderer.paused) "继续播放" else "暂停播放"
-            setTextColor(Color.WHITE); backgroundTintList = android.content.res.ColorStateList.valueOf(Color.argb(180,55,65,82))
-            setOnClickListener { renderer.toggle(); text = if(renderer.paused) "继续播放" else "暂停播放" }
-        }
-        panel.addView(pause,LinearLayout.LayoutParams(-1,dp(44)).apply { bottomMargin=dp(8) })
         panel.addView(TextView(this).apply { text="光强"; textSize=12f; setTextColor(Color.WHITE) })
         panel.addView(SeekBar(this).apply {
             max = 150; progress = ((renderer.intensity-0.3f)*100).toInt()
@@ -131,18 +132,19 @@ class MainActivity : Activity() {
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
             isOutsideTouchable = true
             elevation = dp(8).toFloat()
-            setOnDismissListener { settingsPopup = null }
+            setOnDismissListener { settingsPopup = null; audioStatus = null }
             showAtLocation(root,Gravity.BOTTOM or Gravity.START,dp(16),dp(72))
         }
     }
 
     private fun requestAudioCapture() {
+        if (permissionFlowPending || renderer.audioEnabled) return
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
             updateAudioUi(false, "系统音频采集需要 Android 10 或更新版本")
             return
         }
         if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            permissionFlowPending = true
+            updateAudioUi(false, "等待录音权限授权…", pending = true)
             requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), REQUEST_RECORD_AUDIO)
             return
         }
@@ -150,12 +152,16 @@ class MainActivity : Activity() {
     }
 
     private fun launchProjectionConsent() {
-        val manager = getSystemService(MediaProjectionManager::class.java)
-        val captureIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            manager.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())
-        } else manager.createScreenCaptureIntent()
-        @Suppress("DEPRECATION") startActivityForResult(captureIntent, REQUEST_PROJECTION)
-        updateAudioUi(false, "等待屏幕共享授权…")
+        updateAudioUi(false, "等待屏幕共享授权…", pending = true)
+        try {
+            val manager = getSystemService(MediaProjectionManager::class.java)
+            val captureIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                manager.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())
+            } else manager.createScreenCaptureIntent()
+            @Suppress("DEPRECATION") startActivityForResult(captureIntent, REQUEST_PROJECTION)
+        } catch (error: RuntimeException) {
+            updateAudioUi(false, error.message ?: "无法请求屏幕共享授权")
+        }
     }
 
     @Deprecated("Uses the platform MediaProjection consent activity")
@@ -166,7 +172,7 @@ class MainActivity : Activity() {
             updateAudioUi(false, "屏幕共享授权已取消")
             return
         }
-        updateAudioUi(false, "正在启动系统音频采集…")
+        updateAudioUi(false, "正在启动系统音频采集…", pending = true)
         AudioProjectionService.startWhenReady(this, onReady = {
             if (isFinishing || isDestroyed) {
                 AudioProjectionService.stop(this)
@@ -227,13 +233,20 @@ class MainActivity : Activity() {
         updateAudioUi(false, message)
     }
 
-    private fun updateAudioUi(enabled:Boolean,message:String) {
-        audioSwitch?.let { toggle ->
-            if (toggle.isChecked != enabled) {
-                toggle.setOnCheckedChangeListener(null)
-                toggle.isChecked = enabled
-                toggle.setOnCheckedChangeListener { _, checked -> if (checked) requestAudioCapture() else stopAudioCapture("音频律动已关闭") }
-            }
+    private fun updateAudioUi(enabled:Boolean,message:String,pending:Boolean = false) {
+        permissionFlowPending = pending
+        audioMessage = message
+        audioButton.isEnabled = !pending && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+        audioButton.isSelected = enabled
+        audioButton.alpha = if (audioButton.isEnabled) 1f else 0.4f
+        audioButton.imageTintList = android.content.res.ColorStateList.valueOf(if (enabled) cyan else Color.WHITE)
+        (audioButton.background as android.graphics.drawable.GradientDrawable).setColor(
+            if (enabled) Color.argb(64,80,160,170) else Color.TRANSPARENT)
+        audioButton.contentDescription = when {
+            pending -> "音乐律动，等待授权"
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.Q -> "音乐律动，需要 Android 10 或更新版本"
+            enabled -> "音乐律动已开启，点击关闭"
+            else -> "音乐律动已关闭，点击启用"
         }
         audioStatus?.text = message
     }
