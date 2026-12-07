@@ -22,8 +22,9 @@ struct MetalAudioTests {
             let beamTestSource = """
             fragment float4 beamTestFragment(VertexOut in [[stage_in]],constant Uniforms& u [[buffer(0)]],device const uint* bgPixels [[buffer(2)]]) {
                 float2 imageSize=float2(bgPixels[0],bgPixels[1]);
-                float3 background=fxBackgroundColor(in.position.xy,u.resolution,imageSize,bgPixels);
-                if(u.background.x>0.5) background=fxCyberBeams(background,in.position.xy,u.resolution,imageSize,u.time,u.intensity,u.audio,u.motion);
+                float3 background=float3(0.0);
+                if(u.background.x>0.5) background=fxBackgroundColor(in.position.xy,u.resolution,imageSize,bgPixels);
+                if(u.background.y>0.5) background=fxCyberBeams(background,in.position.xy,u.resolution,imageSize,u.time,u.intensity,u.audio,u.motion);
                 return float4(background,1);
             }
             """
@@ -33,6 +34,15 @@ struct MetalAudioTests {
             descriptor.fragmentFunction = library.makeFunction(name: "effectFragment")
             descriptor.colorAttachments[0].pixelFormat = .bgra8Unorm
             let pipeline = try device.makeRenderPipelineState(descriptor: descriptor)
+            // Keep scatter regression checks independent of the intentionally overlapping beams.
+            // The real production pipeline is exercised separately with the PNG both shown and hidden.
+            let scatterSource = source.split(separator:"\n",omittingEmptySubsequences:false).filter { !$0.contains("color=fxCyberBeams(") }.joined(separator:"\n")
+            let scatterLibrary = try device.makeLibrary(source:scatterSource,options:nil)
+            let scatterDescriptor = MTLRenderPipelineDescriptor()
+            scatterDescriptor.vertexFunction = scatterLibrary.makeFunction(name:"effectVertex")
+            scatterDescriptor.fragmentFunction = scatterLibrary.makeFunction(name:"effectFragment")
+            scatterDescriptor.colorAttachments[0].pixelFormat = .bgra8Unorm
+            let scatterPipeline = try device.makeRenderPipelineState(descriptor:scatterDescriptor)
             var hashes = [UInt64]()
             var outerLightPixels = [Int]()
             var innerLightPixels = [Int]()
@@ -56,7 +66,7 @@ struct MetalAudioTests {
                 params.motion = SIMD4(strength, strength * 3, strength > 0 ? 1 : 0, 0)
                 let spectrum = (0..<288).map { i -> Float in strength * Float(0.4 + 0.35 * sin(Double(i) * 0.4)) }
                 encoder.setFragmentBuffer(background, offset: 0, index: 2)
-                encoder.setRenderPipelineState(pipeline)
+                encoder.setRenderPipelineState(scatterPipeline)
                 encoder.setFragmentBytes(&params, length: MemoryLayout<RenderUniforms>.stride, index: 0)
                 spectrum.withUnsafeBytes { encoder.setFragmentBytes($0.baseAddress!, length: $0.count, index: 1) }
                 encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
@@ -171,14 +181,15 @@ struct MetalAudioTests {
                 beamDescriptor.fragmentFunction = library.makeFunction(name:"beamTestFragment")
                 beamDescriptor.colorAttachments[0].pixelFormat = .bgra8Unorm
                 let beamPipeline = try device.makeRenderPipelineState(descriptor:beamDescriptor)
-                func renderStage(_ strength:Float,width:Int,height:Int,beams:Bool = true,audioEnabled:Bool = true,composite:Bool = false,beat:Float? = nil) throws -> [UInt8] {
+                func renderStage(_ strength:Float,width:Int,height:Int,beams:Bool = true,audioEnabled:Bool = true,composite:Bool = false,beat:Float? = nil,backgroundVisible:Bool = true) throws -> [UInt8] {
                     let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.bgra8Unorm,width:width,height:height,mipmapped:false)
                     descriptor.storageMode = .shared;descriptor.usage = [.renderTarget]
                     let texture = device.makeTexture(descriptor:descriptor)!
                     let pass = MTLRenderPassDescriptor();pass.colorAttachments[0].texture = texture;pass.colorAttachments[0].storeAction = .store
                     let command = queue.makeCommandBuffer()!,encoder = command.makeRenderCommandEncoder(descriptor:pass)!
                     var params = RenderUniforms(resolution:SIMD2(Float(width),Float(height)),time:2.4,intensity:1.8)
-                    params.background.x = beams ? 1 : 0
+                    params.background.x = backgroundVisible ? 1 : 0
+                    params.background.y = beams ? 1 : 0
                     params.audio = SIMD4(repeating:strength*1.35)
                     params.motion = SIMD4(beat ?? strength,0,audioEnabled ? 1 : 0,0)
                     let spectrum = [Float](repeating:0,count:32)+(0..<256).map { strength*Float(0.3+0.3*sin(Double($0)*0.4)) }
@@ -203,6 +214,31 @@ struct MetalAudioTests {
                     let beatFlash = try renderStage(0.45,width:width,height:height,beat:1)
                     let beatTail = try renderStage(0.45,width:width,height:height,beat:0.4)
                     precondition(silence == reference && disabled == reference,"Beams must disappear exactly in silence or when audio is disabled")
+                    let blackSilence = try renderStage(0,width:width,height:height,backgroundVisible:false)
+                    let blackDisabled = try renderStage(1,width:width,height:height,audioEnabled:false,backgroundVisible:false)
+                    let blackMusic = try renderStage(0.45,width:width,height:height,beat:0,backgroundVisible:false)
+                    let blackBeat = try renderStage(0.45,width:width,height:height,beat:1,backgroundVisible:false)
+                    precondition(blackSilence == blackDisabled,"Black background must stay dark with silence or disabled audio")
+                    var blackEnergy = 0, blackBeatEnergy = 0
+                    for index in stride(from:0,to:blackMusic.count,by:4) { for channel in 0..<3 {
+                        precondition(blackSilence[index+channel] == 0,"Hidden background must not leak PNG pixels")
+                        blackEnergy += Int(blackMusic[index+channel])
+                        blackBeatEnergy += Int(blackBeat[index+channel])
+                    } }
+                    precondition(blackEnergy>1000 && blackBeatEnergy>blackEnergy*2,"Beams must respond to music and beats with the background hidden")
+                    // Exercise the actual app fragment, not only the isolated beam helper.
+                    let blackScene = try renderStage(0.45,width:width,height:height,composite:true,beat:1,backgroundVisible:false)
+                    let silentScene = try renderStage(0,width:width,height:height,composite:true,backgroundVisible:false)
+                    var outsideEnergy = 0
+                    for y in 0..<height { for x in 0..<width {
+                        let radius = hypot((Float(x)+0.5-Float(width)*0.5)/Float(min(width,height)),(Float(y)+0.5-Float(height)*0.5)/Float(min(width,height)))
+                        if radius>0.40 { for channel in 0..<3 {
+                            let index=(y*width+x)*4+channel
+                            outsideEnergy += max(0,Int(blackScene[index])-Int(silentScene[index]))
+                        } }
+                    } }
+                    precondition(outsideEnergy>1000,"The production fragment must draw audio beams beyond the ring with the PNG hidden")
+                    print("PASS: background-hidden music beams, beat contrast, silent black and production composition \(width)x\(height)")
                     var softEnergy = 0,loudEnergy = 0,litPixels = 0,peak = 0
                     var steadyEnergy = 0,beatEnergy = 0,tailEnergy = 0,steadyPeak = 0,beatPeak = 0,beatPixels = 0
                     var ringCrossings = 0,meterCrossings = 0
@@ -234,7 +270,7 @@ struct MetalAudioTests {
                     precondition(tailEnergy*2<steadyEnergy*3,"Beam beat flashes must quickly settle near the sustained light instead of remaining bright")
                     precondition(ringCrossings>10 && meterCrossings>10,"Beams must cross the rings and central spectrum instead of masking them out")
                     print("Beam metrics \(width)x\(height): music +\(steadyPeak), beat +\(beatPeak), max +\(peak), lit \(litPixels), beat pixels \(beatPixels)");fflush(stdout)
-                    precondition(peak<=118 && litPixels<width*height/4,"Added beams must stay sparse and bounded without obscuring the stage")
+                    precondition(peak<=159 && litPixels<width*height/3,"Added beams must stay sparse and bounded without obscuring the stage")
                     print("PASS: cyber beams \(width)x\(height), visible music / beat peaks +\(steadyPeak) / +\(beatPeak), \(beatPixels) flashing pixels, silence and overlapping beams (max +\(peak))")
                 }
                 if CommandLine.arguments.contains("--previews") {
@@ -258,7 +294,7 @@ struct MetalAudioTests {
                 }
             }
             // The background toggle changes only compositing: black effect regions show the image;
-            // switching it off reproduces the original effect and its opaque black center.
+            // switching it off removes the PNG while retaining audio beams when audio is active.
             let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.bgra8Unorm,width:512,height:512,mipmapped:false)
             desc.storageMode = .shared; desc.usage = [.renderTarget]
             let texture = device.makeTexture(descriptor:desc)!

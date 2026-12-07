@@ -62,13 +62,13 @@ float3 fxCyberBeams(float3 color,float2 pixel,float2 size,float2 imageSize,float
         float2 normal=float2(-segment.y,segment.x)/length(segment);
         float offset=dot(source-start-segment*along,normal);
         // Reject most fragments before evaluating the fine irregularity and glow.
-        if(abs(offset)>0.040) continue;
+        if(abs(offset)>0.052) continue;
         float seed=float(i)*2.173;
         float bend=sin(along*19.0+seed)*0.00065+sin(along*53.0-seed)*0.00030;
         float distance=abs(offset-bend);
-        float width=0.0032+0.0014*(0.5+0.5*sin(along*28.0+seed));
+        float width=0.0048+0.0021*(0.5+0.5*sin(along*28.0+seed));
         float core=exp(-distance*distance/(width*width+aa*aa));
-        float haze=exp(-distance/0.0075)*0.26;
+        float haze=exp(-distance/0.0095)*0.30;
         float ends=smoothstep(0.0,0.08,along)*(1.0-smoothstep(0.88,1.0,along));
         float broken=0.45+0.55*pow(0.5+0.5*sin(along*36.0+seed),2.0);
         float glint=0.85+0.15*sin(along*11.0-time*1.1+seed);
@@ -86,7 +86,7 @@ float3 fxCyberBeams(float3 color,float2 pixel,float2 size,float2 imageSize,float
     // Bound the added light independently of sensitivity and beam intersections.
     // Screen blending lets beams cross the scenery, filaments and meter without opaque coverage.
     float peak=max(light.x,max(light.y,light.z));
-    light*=0.46/(0.45+peak);
+    light*=0.62/(0.45+peak);
     light*=0.65+0.35*clamp(intensity/1.8,0.0,1.0);
     return 1.0-(1.0-color)*(1.0-light);
 }
@@ -179,6 +179,6 @@ float4 PSMain(VertexOut v) : SV_TARGET {
   float3 backdrop=fxBackgroundColor(v.position.xy,resolution,imageSize);
   color=fxOverBackground(color,backdrop);
  }
- if(background.x>0.5) color=fxCyberBeams(color,v.position.xy,resolution,float2(bgPixels[0],bgPixels[1]),time,intensity,float4(0.0,0.0,0.0,0.0),float4(0.0,0.0,0.0,0.0));
+ color=fxCyberBeams(color,v.position.xy,resolution,float2(bgPixels[0],bgPixels[1]),time,intensity,float4(0.0,0.0,0.0,0.0),float4(0.0,0.0,0.0,0.0));
  return float4(color,1);
 }

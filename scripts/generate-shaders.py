@@ -78,7 +78,7 @@ fragment float4 effectFragment(VertexOut in [[stage_in]],constant Uniforms& u [[
   color=fxOverBackground(color,background);
  }
  if(u.motion.z>0.5 && FX_CENTER_SPECTRUM!=0) color=fxSpectrumOverlay(color,in.position.xy,u.resolution,spectrum[32+fxSpectrumIndex(in.position.xy,u.resolution)]);
- if(u.background.x>0.5) color=fxCyberBeams(color,in.position.xy,u.resolution,float2(bgPixels[0],bgPixels[1]),u.time,u.intensity,u.audio,u.motion);
+ color=fxCyberBeams(color,in.position.xy,u.resolution,float2(bgPixels[0],bgPixels[1]),u.time,u.intensity,u.audio,u.motion);
  return float4(color,1);
 }
 ''')
@@ -98,7 +98,7 @@ void main() {
   color=fxOverBackground(color,background);
  }
  if(u.motion.z>0.5 && FX_CENTER_SPECTRUM!=0) color=fxSpectrumOverlay(color,gl_FragCoord.xy,u.resolution,spectrum[32+fxSpectrumIndex(gl_FragCoord.xy,u.resolution)]);
- if(u.background.x>0.5) color=fxCyberBeams(color,gl_FragCoord.xy,u.resolution,vec2(bgPixels[0],bgPixels[1]),u.time,u.intensity,u.audio,u.motion);
+ color=fxCyberBeams(color,gl_FragCoord.xy,u.resolution,vec2(bgPixels[0],bgPixels[1]),u.time,u.intensity,u.audio,u.motion);
  outColor=vec4(color,1);
 }
 ''')
@@ -110,7 +110,7 @@ float4 PSMain(VertexOut v) : SV_TARGET {
   float3 backdrop=fxBackgroundColor(v.position.xy,resolution,imageSize);
   color=fxOverBackground(color,backdrop);
  }
- if(background.x>0.5) color=fxCyberBeams(color,v.position.xy,resolution,float2(bgPixels[0],bgPixels[1]),time,intensity,float4(0.0,0.0,0.0,0.0),float4(0.0,0.0,0.0,0.0));
+ color=fxCyberBeams(color,v.position.xy,resolution,float2(bgPixels[0],bgPixels[1]),time,intensity,float4(0.0,0.0,0.0,0.0),float4(0.0,0.0,0.0,0.0));
  return float4(color,1);
 }
 '''
