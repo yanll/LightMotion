@@ -66,8 +66,11 @@ class VulkanSurfaceRenderer(
     fun selectEffect(index: Int) {
         require(index in EffectCatalog.all.indices)
         if (index == effectIndex) return
+        val previousEffect = EffectCatalog.all[effectIndex].id
         effectIndex = index; elapsed = 0.0; lastFrame = 0
-        if (EffectCatalog.all[index].id == "cyber") backgroundEnabled = true
+        val effect = EffectCatalog.all[index].id
+        if (effect == "aurora") backgroundEnabled = false
+        else if (previousEffect == "aurora" || effect == "cyber") backgroundEnabled = true
         audioReleaseSpeed.fill(3f)
         ringDynamics = Array(4) { RingLightDynamics() }
         redraw()
@@ -183,7 +186,7 @@ class VulkanSurfaceRenderer(
         if (closed) return
         handler.post {
             if (handle != 0L) {
-                try { VulkanBridge.nativeResize(handle) }
+                try { VulkanBridge.nativeResize(handle, width, height) }
                 catch (error: Exception) { reportError(error.message ?: "调整尺寸失败") }
             }
         }

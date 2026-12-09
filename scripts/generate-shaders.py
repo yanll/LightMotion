@@ -65,6 +65,7 @@ hlsl_sources = []
 for effect in effects:
     body = '#define FX_CENTER_SPECTRUM ' + ('1' if effect.get('centerSpectrum', False) else '0') + '\n' + common + '\n' + spectrum_common + '\n' + (ROOT / f"design/effects/{effect['id']}.shader").read_text()
     beam_boost = '1.0' if effect['id'] in ('halo-3d', 'cyber') else '0.0'
+    beam_overlay = effect['id'] != 'aurora'
     layout = ''' float2 effectPixel=FX_PIXEL;
  float2 effectSize=FX_SIZE;
 '''
@@ -77,13 +78,43 @@ for effect in effects:
         visibility = ' color*=fxHalo3DVisibility(FX_PIXEL,FX_SIZE,float2(bgPixels[0],bgPixels[1]),FX_BACKGROUND.x);\n'
     def scene(code, pixel, size, background, glsl=False):
         result = code.replace('FX_PIXEL',pixel).replace('FX_SIZE',size).replace('FX_BACKGROUND',background)
-        return result.replace('float2','vec2').replace('float4','vec4') if glsl else result
+        return result.replace('float2','vec2').replace('float3','vec3').replace('float4','vec4') if glsl else result
     spectrum_overlay = ''' if(u.motion.z>0.5 && FX_CENTER_SPECTRUM!=0) {
   int fineIndex=fxSpectrumIndex(FX_PIXEL,FX_SIZE);
   float2 fineLevels=float2(spectrum[32+fineIndex],spectrum[32+min(fineIndex+1,255)]);
   color=fxSpectrumOverlay(color,FX_PIXEL,FX_SIZE,fineLevels);
  }
 '''
+    cyber_background_metal = '''  if(u.background.x>0.5) {
+  float2 imageSize=float2(bgPixels[0],bgPixels[1]);
+  float3 background=fxBackgroundColor(in.position.xy,u.resolution,imageSize,bgPixels);
+  float level=max(max(u.audio.x,u.audio.y),max(u.audio.z,u.audio.w));
+  float spread=1.0+18.0*clamp(max(level/1.35,u.motion.x*0.9),0.0,1.0)*step(0.5,u.motion.z);
+  float3 soft=(fxBackgroundColor(in.position.xy+float2(spread,0),u.resolution,imageSize,bgPixels)+fxBackgroundColor(in.position.xy-float2(spread,0),u.resolution,imageSize,bgPixels)+fxBackgroundColor(in.position.xy+float2(0,spread),u.resolution,imageSize,bgPixels)+fxBackgroundColor(in.position.xy-float2(0,spread),u.resolution,imageSize,bgPixels))*0.25;
+  background=fxCyberBackgroundStyle(background,soft,u.audio,u.motion);
+  color=fxOverBackground(color,background);
+ }
+'''
+    cyber_background = ''' if(u.background.x>0.5) {
+  float2 imageSize=float2(bgPixels[0],bgPixels[1]);
+  float3 background=fxBackgroundColor(FX_PIXEL,FX_SIZE,imageSize);
+  float level=max(max(u.audio.x,u.audio.y),max(u.audio.z,u.audio.w));
+  float spread=1.0+18.0*clamp(max(level/1.35,u.motion.x*0.9),0.0,1.0)*step(0.5,u.motion.z);
+  float3 soft=(fxBackgroundColor(FX_PIXEL+float2(spread,0),FX_SIZE,imageSize)+fxBackgroundColor(FX_PIXEL-float2(spread,0),FX_SIZE,imageSize)+fxBackgroundColor(FX_PIXEL+float2(0,spread),FX_SIZE,imageSize)+fxBackgroundColor(FX_PIXEL-float2(0,spread),FX_SIZE,imageSize))*0.25;
+  background=fxCyberBackgroundStyle(background,soft,u.audio,u.motion);
+  color=fxOverBackground(color,background);
+ }
+'''
+    ordinary_background = ''' if(u.background.x>0.5) {
+  float2 imageSize=float2(bgPixels[0],bgPixels[1]);
+  float3 background=fxBackgroundColor(FX_PIXEL,FX_SIZE,imageSize);
+  color=fxOverBackground(color,background);
+ }
+'''
+    ordinary_background_metal = ordinary_background.replace(
+        'fxBackgroundColor(FX_PIXEL,FX_SIZE,imageSize)',
+        'fxBackgroundColor(FX_PIXEL,FX_SIZE,imageSize,bgPixels)')
+    is_cyber = effect['id'] == 'cyber'
     assert 'float3 renderEffect(' in body, f"Missing renderEffect: {effect['id']}"
     emit(f"apple/Resources/Effects/{effect['shader']}.metal", metal_header + metal_background + beams_common + body + '''
 fragment float4 effectFragment(VertexOut in [[stage_in]],constant Uniforms& u [[buffer(0)]], constant float* spectrum [[buffer(1)]], device const uint* bgPixels [[buffer(2)]]) {
@@ -94,12 +125,9 @@ fragment float4 effectFragment(VertexOut in [[stage_in]],constant Uniforms& u [[
  float4 motion=u.motion; motion.w=band;
 ''' + scene(layout,'in.position.xy','u.resolution','u.background') + ''' float3 color=renderEffect(effectPixel,effectSize,u.time,u.intensity,u.audio,motion);
 ''' + scene(visibility,'in.position.xy','u.resolution','u.background') + '''
- if(u.background.x>0.5) {
-  float2 imageSize=float2(bgPixels[0],bgPixels[1]);
-  float3 background=fxBackgroundColor(in.position.xy,u.resolution,imageSize,bgPixels);
-  color=fxOverBackground(color,background);
- }
-''' + scene(spectrum_overlay,'in.position.xy','u.resolution','u.background') + ''' color=fxCyberBeams(color,in.position.xy,u.resolution,float2(bgPixels[0],bgPixels[1]),u.time,u.intensity,u.audio,u.motion,'''+beam_boost+''');
+''' + (cyber_background_metal if is_cyber else ordinary_background_metal.replace('FX_PIXEL','in.position.xy').replace('FX_SIZE','u.resolution')) + '''
+''' + scene(spectrum_overlay,'in.position.xy','u.resolution','u.background') + (''' color=fxCyberBeams(color,in.position.xy,u.resolution,float2(bgPixels[0],bgPixels[1]),u.time,u.intensity,u.audio,u.motion,'''+beam_boost+''');
+''' if beam_overlay else '') + '''
  return float4(color,1);
 }
 ''')
@@ -112,14 +140,22 @@ layout(set=0,binding=1,std430) readonly buffer SpectrumValues { float spectrum[]
 layout(location=0) out vec4 outColor;
 ''' + glsl + '''
 void main() {
-''' + scene(layout,'gl_FragCoord.xy','u.resolution','u.background',True) + ''' vec3 color=renderEffect(effectPixel,effectSize,u.time,u.intensity,u.audio,u.motion);
-''' + scene(visibility,'gl_FragCoord.xy','u.resolution','u.background',True) + '''
- if(u.background.x>0.5) {
-  vec2 imageSize=vec2(bgPixels[0],bgPixels[1]);
-  vec3 background=fxBackgroundColor(gl_FragCoord.xy,u.resolution,imageSize);
-  color=fxOverBackground(color,background);
+ vec2 scenePixel=gl_FragCoord.xy;
+ vec2 sceneSize=u.resolution;
+ if(u.background.y==1.0) {
+  scenePixel=vec2(gl_FragCoord.y,u.resolution.x-gl_FragCoord.x);
+  sceneSize=u.resolution.yx;
+ } else if(u.background.y==2.0) {
+  scenePixel=u.resolution-gl_FragCoord.xy;
+ } else if(u.background.y==3.0) {
+  scenePixel=vec2(u.resolution.y-gl_FragCoord.y,gl_FragCoord.x);
+  sceneSize=u.resolution.yx;
  }
-''' + scene(spectrum_overlay,'gl_FragCoord.xy','u.resolution','u.background',True) + ''' color=fxCyberBeams(color,gl_FragCoord.xy,u.resolution,vec2(bgPixels[0],bgPixels[1]),u.time,u.intensity,u.audio,u.motion,'''+beam_boost+''');
+''' + scene(layout,'scenePixel','sceneSize','u.background',True) + ''' vec3 color=renderEffect(effectPixel,effectSize,u.time,u.intensity,u.audio,u.motion);
+''' + scene(visibility,'scenePixel','sceneSize','u.background',True) + '''
+''' + (scene(cyber_background,'scenePixel','sceneSize','u.background',True) if is_cyber else scene(ordinary_background,'scenePixel','sceneSize','u.background',True)) + '''
+''' + scene(spectrum_overlay,'scenePixel','sceneSize','u.background',True) + (''' color=fxCyberBeams(color,scenePixel,sceneSize,vec2(bgPixels[0],bgPixels[1]),u.time,u.intensity,u.audio,u.motion,'''+beam_boost+''');
+''' if beam_overlay else '') + '''
  outColor=vec4(color,1);
 }
 ''')
@@ -133,12 +169,9 @@ float4 PSMain(VertexOut v) : SV_TARGET {
  float4 ringMotion=motion;ringMotion.w=band;
 ''' + scene(layout,'v.position.xy','resolution','background') + ''' float3 color=renderEffect(effectPixel,effectSize,time,intensity,audio,ringMotion);
 ''' + scene(visibility,'v.position.xy','resolution','background') + '''
- if(background.x>0.5) {
-  float2 imageSize=float2(bgPixels[0],bgPixels[1]);
-  float3 backdrop=fxBackgroundColor(v.position.xy,resolution,imageSize);
-  color=fxOverBackground(color,backdrop);
- }
-''' + hlsl_overlay.replace('mix(', 'lerp(').replace('fract(', 'frac(') + ''' color=fxCyberBeams(color,v.position.xy,resolution,float2(bgPixels[0],bgPixels[1]),time,intensity,audio,motion,'''+beam_boost+''');
+''' + (cyber_background.replace('u.background','background').replace('u.audio','audio').replace('u.motion','motion').replace('FX_PIXEL','v.position.xy').replace('FX_SIZE','resolution') if is_cyber else ordinary_background.replace('u.background','background').replace('u.audio','audio').replace('u.motion','motion').replace('FX_PIXEL','v.position.xy').replace('FX_SIZE','resolution')) + '''
+''' + hlsl_overlay.replace('mix(', 'lerp(').replace('fract(', 'frac(') + (''' color=fxCyberBeams(color,v.position.xy,resolution,float2(bgPixels[0],bgPixels[1]),time,intensity,audio,motion,'''+beam_boost+''');
+''' if beam_overlay else '') + '''
  return float4(color,1);
 }
 '''

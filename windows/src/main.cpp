@@ -16,7 +16,7 @@
 static HWND mainWindow,canvas,settingsButton,settingsPanel,audioButton,backgroundCheckbox,slider,sensitivitySlider,effectPicker,intensityValue,sensitivityValue;
 static D3D12Renderer* renderer=nullptr;
 static LoopbackCapture audioCapture;
-static bool active=true,dirty=true;
+static bool dirty=true;
 static bool settingsVisible=false,backgroundEnabled=true,audioEnabled=false;
 static float intensity=1.0f,elapsed=0;
 static size_t selectedEffect=0;
@@ -26,6 +26,8 @@ static std::array<HFONT,2> fonts{};
 static UINT dpi=96;
 static ULONGLONG settingsOutsideSince=0;
 static constexpr UINT_PTR settingsTimer=7;
+static constexpr UINT_PTR resizeTimer=8;
+static auto previousFrame=std::chrono::steady_clock::now();
 static int px(int v){return MulDiv(v,dpi,96);}
 
 static void hideSettings(){
@@ -47,8 +49,11 @@ static void drawAudioButton(const DRAWITEMSTRUCT* item){
 }
 
 static void selectEffect(size_t index){
-    try { if(renderer)renderer->selectEffect(index);selectedEffect=index;elapsed=0;dirty=true;
-        if(std::strcmp(kEffects[index].id,"cyber")==0){backgroundEnabled=true;SendMessageW(backgroundCheckbox,BM_SETCHECK,BST_CHECKED,0);}
+    try { if(renderer)renderer->selectEffect(index);const bool previousAurora=std::strcmp(kEffects[selectedEffect].id,"aurora")==0;selectedEffect=index;elapsed=0;dirty=true;
+        const char* effect=kEffects[index].id;
+        if(std::strcmp(effect,"aurora")==0)backgroundEnabled=false;
+        else if(previousAurora||std::strcmp(effect,"cyber")==0)backgroundEnabled=true;
+        SendMessageW(backgroundCheckbox,BM_SETCHECK,backgroundEnabled?BST_CHECKED:BST_UNCHECKED,0);
     }
     catch(const std::exception& error){if(effectPicker)SendMessageW(effectPicker,CB_SETCURSEL,selectedEffect,0);MessageBoxA(mainWindow,error.what(),"Effect error",MB_ICONERROR);}
 }
@@ -73,6 +78,14 @@ static void layout(){
     }
     if(renderer){RECT r;GetClientRect(canvas,&r);renderer->resize(r.right,r.bottom);}dirty=true;
 }
+static void drawFrame(){
+    const auto now=std::chrono::steady_clock::now();
+    const float dt=std::chrono::duration<float>(now-previousFrame).count();previousFrame=now;
+    if(!renderer||IsIconic(mainWindow))return;
+    elapsed+=std::min(dt,0.1f);
+    const float sensitivity=0.5f+float(SendMessageW(sensitivitySlider,TBM_GETPOS,0,0))/100;
+    renderer->draw(elapsed,intensity,backgroundEnabled,audioEnabled,sensitivity,audioCapture.latest(),dt);dirty=false;
+}
 static LRESULT CALLBACK settingsButtonProc(HWND hwnd,UINT msg,WPARAM w,LPARAM l){
     switch(msg){
     case WM_MOUSEACTIVATE:return MA_NOACTIVATE;
@@ -95,7 +108,6 @@ static LRESULT CALLBACK canvasProc(HWND hwnd,UINT msg,WPARAM w,LPARAM l){
 }
 static LRESULT CALLBACK settingsProc(HWND hwnd,UINT msg,WPARAM w,LPARAM l){
     switch(msg){
-    case WM_ACTIVATE:active=LOWORD(w)!=WA_INACTIVE || GetForegroundWindow()==mainWindow;dirty=true;return 0;
     case WM_COMMAND:
         if(LOWORD(w)==6&&HIWORD(w)==BN_CLICKED){backgroundEnabled=SendMessageW(backgroundCheckbox,BM_GETCHECK,0,0)==BST_CHECKED;dirty=true;}
         else if(LOWORD(w)==2&&HIWORD(w)==CBN_SELCHANGE)selectEffect(static_cast<size_t>(SendMessageW(effectPicker,CB_GETCURSEL,0,0)));
@@ -114,17 +126,19 @@ static LRESULT CALLBACK settingsProc(HWND hwnd,UINT msg,WPARAM w,LPARAM l){
 }
 static LRESULT CALLBACK windowProc(HWND hwnd,UINT msg,WPARAM w,LPARAM l){
     switch(msg){
-    case WM_SIZE:if(canvas)layout();return 0;
+    case WM_SIZE:if(canvas){layout();drawFrame();}return 0;
+    case WM_ENTERSIZEMOVE:SetTimer(hwnd,resizeTimer,16,nullptr);return 0;
+    case WM_EXITSIZEMOVE:KillTimer(hwnd,resizeTimer);if(canvas)layout();return 0;
     case WM_MOVE:if(settingsButton)positionOverlays();return 0;
     case WM_DPICHANGED:dpi=HIWORD(w);{auto r=reinterpret_cast<RECT*>(l);SetWindowPos(hwnd,nullptr,r->left,r->top,r->right-r->left,r->bottom-r->top,SWP_NOZORDER|SWP_NOACTIVATE);}return 0;
     case WM_GETMINMAXINFO:{auto info=reinterpret_cast<MINMAXINFO*>(l);info->ptMinTrackSize={px(640),px(480)};return 0;}
-    case WM_ACTIVATE:active=LOWORD(w)!=WA_INACTIVE || GetForegroundWindow()==settingsPanel;dirty=true;return 0;
     case WM_COMMAND:
         if(LOWORD(w)==4&&HIWORD(w)==BN_CLICKED){
             if(settingsVisible)hideSettings();else{settingsVisible=true;settingsOutsideSince=GetTickCount64();ShowWindow(settingsPanel,SW_SHOW);SetTimer(hwnd,settingsTimer,100,nullptr);}return 0;
         }
         return 0;
     case WM_TIMER:
+        if(w==resizeTimer){drawFrame();return 0;}
         if(w==settingsTimer&&settingsVisible){
             POINT pointer;GetCursorPos(&pointer);RECT rect;GetWindowRect(settingsPanel,&rect);
             HWND captured=GetCapture();
@@ -183,7 +197,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
         ShowWindow(settingsButton,SW_SHOWNOACTIVATE);
         SetWindowPos(settingsButton,HWND_TOP,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_SHOWWINDOW);
         UpdateWindow(mainWindow);
-        auto previous=std::chrono::steady_clock::now();bool running=true;
+        previousFrame=std::chrono::steady_clock::now();bool running=true;
         bool lastCaptureFailed=false;
         while(running){
             MSG message;while(PeekMessageW(&message,nullptr,0,0,PM_REMOVE)){
@@ -196,13 +210,10 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             if(!running)break;
             bool captureFailed=audioCapture.failed();
             if(captureFailed!=lastCaptureFailed){lastCaptureFailed=captureFailed;InvalidateRect(audioButton,nullptr,FALSE);SetWindowTextW(audioButton,captureFailed?L"音频设备不可用，正在重试":L"音乐律动");}
-            auto now=std::chrono::steady_clock::now();float dt=std::chrono::duration<float>(now-previous).count();previous=now;
-            if(active&&!IsIconic(mainWindow)){
-                elapsed+=std::min(dt,0.1f);
+            if(!IsIconic(mainWindow)){
                 {HANDLE ready=gpu.frameReady();if(MsgWaitForMultipleObjectsEx(1,&ready,100,QS_ALLINPUT,MWMO_INPUTAVAILABLE)==WAIT_OBJECT_0+1)continue;}
-                float sensitivity=0.5f+float(SendMessageW(sensitivitySlider,TBM_GETPOS,0,0))/100;
-                gpu.draw(elapsed,intensity,backgroundEnabled,audioEnabled,sensitivity,audioCapture.latest(),dt);dirty=false;
-            }else{MsgWaitForMultipleObjectsEx(0,nullptr,INFINITE,QS_ALLINPUT,MWMO_INPUTAVAILABLE);previous=std::chrono::steady_clock::now();}
+                drawFrame();
+            }else{MsgWaitForMultipleObjectsEx(0,nullptr,INFINITE,QS_ALLINPUT,MWMO_INPUTAVAILABLE);previousFrame=std::chrono::steady_clock::now();}
         }
         audioCapture.stop();renderer=nullptr;
         for(auto f:fonts)DeleteObject(f);DeleteObject(background);DeleteObject(panelBackground);return 0;

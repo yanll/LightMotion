@@ -23,6 +23,24 @@ vec3 fxOverBackground(vec3 effect, vec3 background) {
     // Screen blending leaves the original image visible through black regions and preserves bright ring lines.
     return 1.0-(1.0-effect)*(1.0-background);
 }
+// Audio drives a live grade of the shared photograph instead of swapping images.
+vec3 fxCyberBackgroundStyle(vec3 center, vec3 soft, vec4 audio, vec4 motion) {
+    float level=max(max(audio.x,audio.y),max(audio.z,audio.w));
+    float energy=clamp(max(level/1.35,motion.x*0.9),0.0,1.0)*step(0.5,motion.z);
+    float beat=clamp(motion.x,0.0,1.0);
+    vec3 color=mix(center,soft,0.55*energy);
+    float y=dot(color,vec3(0.299,0.587,0.114));
+    float i=dot(color,vec3(0.596,-0.274,-0.322));
+    float q=dot(color,vec3(0.211,-0.523,0.312));
+    float angle=energy*0.72+beat*0.10;
+    float si=i*cos(angle)-q*sin(angle);
+    float sq=i*sin(angle)+q*cos(angle);
+    vec3 toned=vec3(y+0.956*si+0.621*sq,y-0.272*si-0.647*sq,y-1.106*si+1.703*sq);
+    float saturation=1.0+0.42*energy;
+    toned=y+(toned-y)*saturation;
+    float contrast=1.0+0.28*energy+0.12*beat;
+    return clamp((toned-0.5)*contrast+0.5,0.0,1.0);
+}
 // Stage lights follow the PNG's aspect-fill coordinates, so resizing cannot
 // make them slide across the scenery. Only their light responds to the audio.
 vec3 fxCyberBeams(vec3 color,vec2 pixel,vec2 size,vec2 imageSize,float time,float intensity,vec4 audio,vec4 motion,float haloBoost) {
@@ -271,24 +289,37 @@ vec3 renderEffect(vec2 pixel,vec2 size,float time,float intensity,vec4 audio,vec
 }
 
 void main() {
- vec2 effectPixel=gl_FragCoord.xy;
- vec2 effectSize=u.resolution;
- effectPixel=fxHalo3DPosition(gl_FragCoord.xy,u.resolution,vec2(bgPixels[0],bgPixels[1]));
- float haloSize=max(u.resolution.x/float(bgPixels[0]),u.resolution.y/float(bgPixels[1]))*float(bgPixels[1]);
+ vec2 scenePixel=gl_FragCoord.xy;
+ vec2 sceneSize=u.resolution;
+ if(u.background.y==1.0) {
+  scenePixel=vec2(gl_FragCoord.y,u.resolution.x-gl_FragCoord.x);
+  sceneSize=u.resolution.yx;
+ } else if(u.background.y==2.0) {
+  scenePixel=u.resolution-gl_FragCoord.xy;
+ } else if(u.background.y==3.0) {
+  scenePixel=vec2(u.resolution.y-gl_FragCoord.y,gl_FragCoord.x);
+  sceneSize=u.resolution.yx;
+ }
+ vec2 effectPixel=scenePixel;
+ vec2 effectSize=sceneSize;
+ effectPixel=fxHalo3DPosition(scenePixel,sceneSize,vec2(bgPixels[0],bgPixels[1]));
+ float haloSize=max(sceneSize.x/float(bgPixels[0]),sceneSize.y/float(bgPixels[1]))*float(bgPixels[1]);
  effectSize=vec2(haloSize,haloSize);
  vec3 color=renderEffect(effectPixel,effectSize,u.time,u.intensity,u.audio,u.motion);
- color*=fxHalo3DVisibility(gl_FragCoord.xy,u.resolution,vec2(bgPixels[0],bgPixels[1]),u.background.x);
+ color*=fxHalo3DVisibility(scenePixel,sceneSize,vec2(bgPixels[0],bgPixels[1]),u.background.x);
 
  if(u.background.x>0.5) {
   vec2 imageSize=vec2(bgPixels[0],bgPixels[1]);
-  vec3 background=fxBackgroundColor(gl_FragCoord.xy,u.resolution,imageSize);
+  vec3 background=fxBackgroundColor(scenePixel,sceneSize,imageSize);
   color=fxOverBackground(color,background);
  }
+
  if(u.motion.z>0.5 && FX_CENTER_SPECTRUM!=0) {
-  int fineIndex=fxSpectrumIndex(gl_FragCoord.xy,u.resolution);
+  int fineIndex=fxSpectrumIndex(scenePixel,sceneSize);
   vec2 fineLevels=vec2(spectrum[32+fineIndex],spectrum[32+min(fineIndex+1,255)]);
-  color=fxSpectrumOverlay(color,gl_FragCoord.xy,u.resolution,fineLevels);
+  color=fxSpectrumOverlay(color,scenePixel,sceneSize,fineLevels);
  }
- color=fxCyberBeams(color,gl_FragCoord.xy,u.resolution,vec2(bgPixels[0],bgPixels[1]),u.time,u.intensity,u.audio,u.motion,1.0);
+ color=fxCyberBeams(color,scenePixel,sceneSize,vec2(bgPixels[0],bgPixels[1]),u.time,u.intensity,u.audio,u.motion,1.0);
+
  outColor=vec4(color,1);
 }

@@ -23,7 +23,7 @@ struct D3D12Renderer::Impl {
     ComPtr<ID3D12DescriptorHeap> rtvHeap;
     ComPtr<ID3D12GraphicsCommandList> commands;
     ComPtr<ID3D12RootSignature> root;
-    std::array<ComPtr<ID3D12Resource>,6> backgroundPixels;
+    ComPtr<ID3D12Resource> backgroundPixels;
     size_t selectedEffect=0;
     ComPtr<ID3D12PipelineState> pipeline;
     std::array<ComPtr<ID3D12PipelineState>,kEffects.size()> pipelines;
@@ -103,16 +103,14 @@ public:
         D3D12_HEAP_PROPERTIES memory{};memory.Type=D3D12_HEAP_TYPE_UPLOAD;
         D3D12_RESOURCE_DESC spectrumBuffer{};spectrumBuffer.Dimension=D3D12_RESOURCE_DIMENSION_BUFFER;spectrumBuffer.Width=sizeof(float)*spectrum.size();spectrumBuffer.Height=1;spectrumBuffer.DepthOrArraySize=1;spectrumBuffer.MipLevels=1;spectrumBuffer.SampleDesc.Count=1;spectrumBuffer.Layout=D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
         for(auto& frame:frames){check(device->CreateCommittedResource(&memory,D3D12_HEAP_FLAG_NONE,&spectrumBuffer,D3D12_RESOURCE_STATE_GENERIC_READ,nullptr,IID_PPV_ARGS(&frame.spectrum)),"Spectrum buffer");D3D12_RANGE empty{0,0};check(frame.spectrum->Map(0,&empty,reinterpret_cast<void**>(&frame.spectrumData)),"Map spectrum");std::memset(frame.spectrumData,0,sizeof(float)*spectrum.size());}
-        for(size_t i=0;i<backgroundPixels.size();++i) {
-            auto resource=FindResourceW(module,MAKEINTRESOURCEW(102+static_cast<WORD>(i)),MAKEINTRESOURCEW(10));
-            if(!resource)throw std::runtime_error("Missing background resource");
-            const auto size=SizeofResource(module,resource);const auto pixels=static_cast<const UINT*>(LockResource(LoadResource(module,resource)));
-            if(!pixels||size<8||size!=8ull+UINT64(pixels[0])*pixels[1]*4)throw std::runtime_error("Invalid background resource");
-            D3D12_RESOURCE_DESC buffer{};buffer.Dimension=D3D12_RESOURCE_DIMENSION_BUFFER;buffer.Width=size;buffer.Height=1;buffer.DepthOrArraySize=1;buffer.MipLevels=1;buffer.SampleDesc.Count=1;buffer.Layout=D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
-            check(device->CreateCommittedResource(&memory,D3D12_HEAP_FLAG_NONE,&buffer,D3D12_RESOURCE_STATE_GENERIC_READ,nullptr,IID_PPV_ARGS(&backgroundPixels[i])),"Background buffer");
-            void* mapped=nullptr;D3D12_RANGE empty{0,0};check(backgroundPixels[i]->Map(0,&empty,&mapped),"Map background buffer");
-            std::memcpy(mapped,pixels,size);backgroundPixels[i]->Unmap(0,nullptr);
-        }
+        auto resource=FindResourceW(module,MAKEINTRESOURCEW(102),MAKEINTRESOURCEW(10));
+        if(!resource)throw std::runtime_error("Missing background resource");
+        const auto size=SizeofResource(module,resource);const auto pixels=static_cast<const UINT*>(LockResource(LoadResource(module,resource)));
+        if(!pixels||size<8||size!=8ull+UINT64(pixels[0])*pixels[1]*4)throw std::runtime_error("Invalid background resource");
+        D3D12_RESOURCE_DESC buffer{};buffer.Dimension=D3D12_RESOURCE_DIMENSION_BUFFER;buffer.Width=size;buffer.Height=1;buffer.DepthOrArraySize=1;buffer.MipLevels=1;buffer.SampleDesc.Count=1;buffer.Layout=D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+        check(device->CreateCommittedResource(&memory,D3D12_HEAP_FLAG_NONE,&buffer,D3D12_RESOURCE_STATE_GENERIC_READ,nullptr,IID_PPV_ARGS(&backgroundPixels)),"Background buffer");
+        void* mapped=nullptr;D3D12_RANGE empty{0,0};check(backgroundPixels->Map(0,&empty,&mapped),"Map background buffer");
+        std::memcpy(mapped,pixels,size);backgroundPixels->Unmap(0,nullptr);
         selectEffect(0);
         check(device->CreateCommandList(0,D3D12_COMMAND_LIST_TYPE_DIRECT,frames[0].allocator.Get(),pipeline.Get(),IID_PPV_ARGS(&commands)),"Command list");check(commands->Close(),"Close list");
         check(device->CreateFence(0,D3D12_FENCE_FLAG_NONE,IID_PPV_ARGS(&fence)),"Fence");fenceEvent=CreateEvent(nullptr,FALSE,FALSE,nullptr);if(!fenceEvent)throw std::runtime_error("CreateEvent failed");
@@ -146,8 +144,7 @@ public:
         std::memcpy(f.spectrumData,spectrum.data(),sizeof(float)*spectrum.size());
         check(f.allocator->Reset(),"Reset allocator");check(commands->Reset(f.allocator.Get(),pipeline.Get()),"Reset commands");commands->SetGraphicsRootSignature(root.Get());
         float params[]={float(width),float(height),time,intensity,audioLevels[0],audioLevels[1],audioLevels[2],audioLevels[3],beat,drive,audioEnabled?1.0f:0.0f,0,backgroundEnabled?1.0f:0.0f,0,0,0};commands->SetGraphicsRoot32BitConstants(0,16,params,0);
-        const size_t backgroundIndex=std::strcmp(kEffects[selectedEffect].id,"cyber")==0?1+std::min(4,int(clamp(audioEnabled?audioLevels[0]/1.35f:0,0,1)*5)):0;
-        commands->SetGraphicsRootShaderResourceView(1,backgroundPixels[backgroundIndex]->GetGPUVirtualAddress());
+        commands->SetGraphicsRootShaderResourceView(1,backgroundPixels->GetGPUVirtualAddress());
         commands->SetGraphicsRootShaderResourceView(2,f.spectrum->GetGPUVirtualAddress());
         D3D12_VIEWPORT vp{0,0,float(width),float(height),0,1};D3D12_RECT scissor{0,0,LONG(width),LONG(height)};commands->RSSetViewports(1,&vp);commands->RSSetScissorRects(1,&scissor);
         D3D12_RESOURCE_BARRIER barrier{};barrier.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;barrier.Transition.pResource=f.target.Get();barrier.Transition.StateBefore=D3D12_RESOURCE_STATE_PRESENT;barrier.Transition.StateAfter=D3D12_RESOURCE_STATE_RENDER_TARGET;barrier.Transition.Subresource=D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;

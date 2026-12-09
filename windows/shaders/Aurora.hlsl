@@ -26,6 +26,24 @@ float3 fxOverBackground(float3 effect, float3 background) {
     // Screen blending leaves the original image visible through black regions and preserves bright ring lines.
     return 1.0-(1.0-effect)*(1.0-background);
 }
+// Audio drives a live grade of the shared photograph instead of swapping images.
+float3 fxCyberBackgroundStyle(float3 center, float3 soft, float4 audio, float4 motion) {
+    float level=max(max(audio.x,audio.y),max(audio.z,audio.w));
+    float energy=clamp(max(level/1.35,motion.x*0.9),0.0,1.0)*step(0.5,motion.z);
+    float beat=clamp(motion.x,0.0,1.0);
+    float3 color=lerp(center,soft,0.55*energy);
+    float y=dot(color,float3(0.299,0.587,0.114));
+    float i=dot(color,float3(0.596,-0.274,-0.322));
+    float q=dot(color,float3(0.211,-0.523,0.312));
+    float angle=energy*0.72+beat*0.10;
+    float si=i*cos(angle)-q*sin(angle);
+    float sq=i*sin(angle)+q*cos(angle);
+    float3 toned=float3(y+0.956*si+0.621*sq,y-0.272*si-0.647*sq,y-1.106*si+1.703*sq);
+    float saturation=1.0+0.42*energy;
+    toned=y+(toned-y)*saturation;
+    float contrast=1.0+0.28*energy+0.12*beat;
+    return clamp((toned-0.5)*contrast+0.5,0.0,1.0);
+}
 // Stage lights follow the PNG's aspect-fill coordinates, so resizing cannot
 // make them slide across the scenery. Only their light responds to the audio.
 float3 fxCyberBeams(float3 color,float2 pixel,float2 size,float2 imageSize,float time,float intensity,float4 audio,float4 motion,float haloBoost) {
@@ -146,36 +164,36 @@ float3 fxSpectrumOverlay(float3 color,float2 pixel,float2 size,float2 levels) {
     return lerp(color,waveform,alpha);
 }
 
-// Six separate ribbons create a broad, flowing aurora curtain.
+// Broad translucent curtains carry one damped impulse from the left edge.
 float3 renderEffect(float2 pixel, float2 size, float time, float intensity, float4 audio, float4 motion) {
     float m=min(size.x,size.y);
     float2 p=(pixel-size*0.5)/m;
-    time+=motion.y*0.48;
-    float aa=0.85/m;
-    float envelope=exp(-pow(abs(p.x)/0.43,4.0));
-    float3 light=float3(0.003,0.006,0.014);
-    light+=float3(0.006,0.024,0.025)*exp(-dot(p,p)*5.0);
-    for(int i=0;i<6;i++) {
+    float beat=clamp(motion.x,0.0,1.0);
+    float age=-0.17*log(max(beat,0.001));
+    float front=-0.52+age*3.5;
+    float distance=(p.x-front)/0.20;
+    float impulse=exp(-distance*distance)*pow(beat,0.42);
+    float displacement=(0.077+0.025*clamp(audio.y/1.35,0.0,1.0))*impulse*sin((p.x-front)*23.0);
+    float litFront=exp(-distance*distance*1.3)*pow(beat,0.72);
+    float edge=1.0-smoothstep(0.37,0.62,abs(p.x));
+    float3 light=float3(0.0,0.0,0.0);
+    for(int i=0;i<4;i++) {
         float f=float(i);
-        float y=0.074*(1.0+audio.y*1.2)*sin(p.x*8.0+time*0.55+f*0.45);
-        y+=0.028*sin(p.x*18.0-time*0.37+f*0.8)+(f-2.5)*0.027;
-        y+=0.012*audio.z*sin(p.x*43.0+time*2.3+f);
+        float center=-0.18+f*0.090;
+        float resting=0.018*sin(p.x*4.2+f*0.65)+0.009*sin(p.x*8.0-f*0.42);
+        float y=center+resting+displacement*(1.0-f*0.08);
         float d=p.y-y;
-        float curtain=exp(-abs(d)/0.027);
-        float core=d/(0.0009+aa);
-        float striation=0.65+0.35*sin(p.x*84.0+sin(p.x*12.0+time)*2.0+f*0.8);
-        float3 color=fxPalette(0.28+f*0.055+p.x*0.20-time*0.025+audio.w*0.09);
-        color=color*color;
-        float drive=1.0+audio.x*0.85+motion.x*1.3;
-        light+=color*curtain*0.48*striation*envelope*intensity*drive;
-        light+=(float3(0.18,0.22,0.25)+color*0.82)*exp(-core*core)*1.70*envelope*intensity*drive;
-        light+=color*exp(-abs(d-0.04)/0.058)*0.07*envelope*intensity;
-        // High frequencies produce traveling sparks along the six light ribbons.
-        float spark=pow(0.5+0.5*cos(p.x*145.0-time*(4.0+f)+f*9.0),28.0);
-        light+=(color+float3(0.2,0.3,0.4))*exp(-abs(d)/0.003)*spark*audio.w*3.0*envelope*intensity;
+        float soft=exp(-max(d,0.0)/(0.080+f*0.008)-max(-d,0.0)/0.052);
+        float edgeGlow=exp(-abs(d)/0.014);
+        float folds=0.74+0.26*sin(p.x*26.0+f*1.4+time*0.26);
+        float3 tint=float3(0.95,0.09,0.13);
+        if(i==1) tint=float3(0.08,0.78,0.24);
+        if(i==2) tint=float3(0.04,0.43,0.95);
+        if(i==3) tint=float3(0.55,0.18,0.85);
+        float drive=0.65+0.17*clamp(audio.x/1.35,0.0,1.0)+0.18*litFront;
+        light+=tint*(0.26*soft*folds+0.18*edgeGlow)*edge*intensity*drive;
+        light+=tint*(0.23*soft+0.08*edgeGlow)*litFront*edge*intensity;
     }
-    float streak=abs(p.x-(1.0-motion.x)*1.2+0.6);
-    light+=float3(0.12,0.35,0.55)*exp(-streak/0.012)*exp(-abs(p.y)/0.20)*motion.x*audio.x*intensity;
     return fxFinish(light);
 }
 
@@ -191,14 +209,15 @@ float4 PSMain(VertexOut v) : SV_TARGET {
 
  if(background.x>0.5) {
   float2 imageSize=float2(bgPixels[0],bgPixels[1]);
-  float3 backdrop=fxBackgroundColor(v.position.xy,resolution,imageSize);
-  color=fxOverBackground(color,backdrop);
+  float3 background=fxBackgroundColor(v.position.xy,resolution,imageSize);
+  color=fxOverBackground(color,background);
  }
+
  if(motion.z>0.5 && FX_CENTER_SPECTRUM!=0) {
   int fineIndex=fxSpectrumIndex(v.position.xy,resolution);
   float2 fineLevels=float2(spectrum[32+fineIndex],spectrum[32+min(fineIndex+1,255)]);
   color=fxSpectrumOverlay(color,v.position.xy,resolution,fineLevels);
  }
- color=fxCyberBeams(color,v.position.xy,resolution,float2(bgPixels[0],bgPixels[1]),time,intensity,audio,motion,0.0);
+
  return float4(color,1);
 }

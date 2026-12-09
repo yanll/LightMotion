@@ -7,7 +7,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 
-def background_bytes(source=ROOT / 'design/imgs/bg.png'):
+def background_bytes(source=ROOT / 'design/imgs/赛博摇滚.png'):
     data = source.read_bytes()
     if data[:8] != b'\x89PNG\r\n\x1a\n':
         raise ValueError('Background must be a PNG')
@@ -59,23 +59,21 @@ def background_bytes(source=ROOT / 'design/imgs/bg.png'):
     return bytes(result)
 
 def generate(check=False, apple_only=False):
-    sources = [('bg', ROOT / 'design/imgs/bg.png')]
-    sources.extend((f'cyber-{i}', ROOT / f'design/imgs/赛博/背景图 ({i}).png') for i in range(1, 6))
-    for stem, source in sources:
-        pixels = background_bytes(source)
-        for name in (f'apple/Resources/Background/{stem}.rgba', f'android/app/src/main/assets/{stem}.rgba', f'windows/resources/{stem}.rgba'):
-            if apple_only and not name.startswith("apple/"):
-                continue
-            path = ROOT / name
-            if check:
-                if not path.exists() or path.read_bytes() != pixels:
-                    raise ValueError(f'Background asset is stale: {name}')
-            else:
-                path.parent.mkdir(parents=True, exist_ok=True)
-                if not path.exists() or path.read_bytes() != pixels:
-                    temporary = path.with_suffix(f".rgba.{os.getpid()}.tmp")
-                    temporary.write_bytes(pixels)
-                    temporary.replace(path)
+    source = ROOT / 'design/imgs/赛博摇滚.png'
+    pixels = background_bytes(source)
+    for name in ('apple/Resources/Background/bg.rgba', 'android/app/src/main/assets/bg.rgba', 'windows/resources/bg.rgba'):
+        if apple_only and not name.startswith("apple/"):
+            continue
+        path = ROOT / name
+        if check:
+            if not path.exists() or path.read_bytes() != pixels:
+                raise ValueError(f'Background asset is stale: {name}')
+        else:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            if not path.exists() or path.read_bytes() != pixels:
+                temporary = path.with_suffix(f".rgba.{os.getpid()}.tmp")
+                temporary.write_bytes(pixels)
+                temporary.replace(path)
 
 if __name__ == "__main__":
     generate(apple_only="--apple-only" in sys.argv)

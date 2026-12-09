@@ -32,8 +32,6 @@ for identifier, (size, image) in enumerate(images, 1):
     resources.append(resource(3, identifier, image))  # RT_ICON
     group.append(struct.pack('<BBBBHHIH', size % 256, size % 256, 0, 0, 1, 32, len(image), identifier))
 resources.append(resource(10, 102, (ROOT / 'windows/resources/bg.rgba').read_bytes()))
-for i in range(1, 6):
-    resources.append(resource(10, 102+i, (ROOT / f'windows/resources/cyber-{i}.rgba').read_bytes()))
 resources.append(resource(14, 101, b''.join(group)))  # RT_GROUP_ICON
 (output / 'AppIcon.res').write_bytes(b''.join(resources))
 print('Packaged Windows icon: five sizes, 16–256 px.')

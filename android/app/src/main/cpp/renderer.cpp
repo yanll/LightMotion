@@ -23,7 +23,7 @@ extern "C" JNIEXPORT jboolean JNICALL Java_studio_luma_breath_rendering_VulkanBr
     env->GetFloatArrayRegion(motionArray,0,4,motion);
     try{return reinterpret_cast<VulkanRenderer*>(h)->draw(t,intensity,static_cast<size_t>(effectIndex),audio,motion,backgroundEnabled,spectrum);}catch(const std::exception& e){raise(env,e);return false;}
 }
-extern "C" JNIEXPORT void JNICALL Java_studio_luma_breath_rendering_VulkanBridge_nativeResize(JNIEnv* env,jobject,jlong h) {
-    try{reinterpret_cast<VulkanRenderer*>(h)->resize();}catch(const std::exception& e){raise(env,e);}
+extern "C" JNIEXPORT void JNICALL Java_studio_luma_breath_rendering_VulkanBridge_nativeResize(JNIEnv* env,jobject,jlong h,jint width,jint height) {
+    try{reinterpret_cast<VulkanRenderer*>(h)->setSurfaceSize(width,height);}catch(const std::exception& e){raise(env,e);}
 }
 extern "C" JNIEXPORT void JNICALL Java_studio_luma_breath_rendering_VulkanBridge_nativeDestroy(JNIEnv*,jobject,jlong h){delete reinterpret_cast<VulkanRenderer*>(h);}

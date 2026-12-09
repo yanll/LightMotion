@@ -61,7 +61,7 @@ final class EffectRenderer: NSObject, MTKViewDelegate {
     private let inflight = DispatchSemaphore(value: 3)
     private var lastTick: CFTimeInterval = CACurrentMediaTime()
     private var elapsed: Float = 0
-    private let backgroundPixels: [MTLBuffer]
+    private let backgroundPixels: MTLBuffer
     var backgroundEnabled = true
     var intensity: Float = 1
     var audioFeatures = AudioFeatures.silent
@@ -79,18 +79,15 @@ final class EffectRenderer: NSObject, MTKViewDelegate {
         guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue() else {
             throw NSError(domain: "Luma", code: 1, userInfo: [NSLocalizedDescriptionKey: "设备不支持 Metal"])
         }
-        var backgrounds = [MTLBuffer]()
-        for name in ["bg", "cyber-1", "cyber-2", "cyber-3", "cyber-4", "cyber-5"] {
-            guard let url = Bundle.main.url(forResource: name, withExtension: "rgba", subdirectory: "Background") else {
-                throw NSError(domain: "Luma", code: 2, userInfo: [NSLocalizedDescriptionKey: "缺少背景资源：\(name)"])
-            }
-            let data = try Data(contentsOf: url)
-            guard data.count >= 8, let buffer = data.withUnsafeBytes({ device.makeBuffer(bytes: $0.baseAddress!, length: $0.count, options: .storageModeShared) }) else {
-                throw NSError(domain: "Luma", code: 2, userInfo: [NSLocalizedDescriptionKey: "无法载入背景：\(name)"])
-            }
-            backgrounds.append(buffer)
+        let name = "bg"
+        guard let url = Bundle.main.url(forResource: name, withExtension: "rgba", subdirectory: "Background") else {
+            throw NSError(domain: "Luma", code: 2, userInfo: [NSLocalizedDescriptionKey: "缺少背景资源：\(name)"])
         }
-        self.backgroundPixels = backgrounds
+        let data = try Data(contentsOf: url)
+        guard data.count >= 8, let buffer = data.withUnsafeBytes({ device.makeBuffer(bytes: $0.baseAddress!, length: $0.count, options: .storageModeShared) }) else {
+            throw NSError(domain: "Luma", code: 2, userInfo: [NSLocalizedDescriptionKey: "无法载入背景：\(name)"])
+        }
+        self.backgroundPixels = buffer
         self.device = device
         self.queue = queue
         view.device = device
@@ -101,6 +98,7 @@ final class EffectRenderer: NSObject, MTKViewDelegate {
         self.pipelineStore = EffectPipelineStore(device: device, pixelFormat: view.colorPixelFormat)
         self.pipeline = try pipelineStore.initialPipeline(for: effect)
         super.init()
+        backgroundEnabled = effect.id != "aurora"
         view.delegate = self
         view.enableSetNeedsDisplay = false
         view.preferredFramesPerSecond = 120
@@ -115,8 +113,10 @@ final class EffectRenderer: NSObject, MTKViewDelegate {
             switch result {
             case .success(let pipeline):
                 self.pipeline = pipeline
+                let previousEffect = self.effect.id
                 self.effect = effect
-                if effect.id == "cyber" { self.backgroundEnabled = true }
+                if effect.id == "aurora" { self.backgroundEnabled = false }
+                else if previousEffect == "aurora" || effect.id == "cyber" { self.backgroundEnabled = true }
                 self.audioReleaseSpeed = SIMD4(repeating: 3)
                 for i in self.ringDynamics.indices { self.ringDynamics[i] = RingLightDynamics() }
                 self.elapsed = 0
@@ -202,9 +202,7 @@ final class EffectRenderer: NSObject, MTKViewDelegate {
     }
 
     private func currentBackground() -> MTLBuffer {
-        guard effect.id == "cyber" else { return backgroundPixels[0] }
-        let strength = audioEnabled ? min(max(audioLevels.x / 1.35, 0), 1) : 0
-        return backgroundPixels[1 + min(4, Int(strength * 5))]
+        backgroundPixels
     }
 
     #if os(macOS)
