@@ -121,23 +121,26 @@ class MainActivity : Activity() {
             }
         }
         settingsPanel = panel
+        val backgroundControl = CheckBox(this).apply {
+            text = "显示背景"; setTextColor(Color.WHITE)
+            isChecked = renderer.backgroundEnabled
+            setOnCheckedChangeListener { _, checked -> renderer.setBackgroundEnabled(checked) }
+        }
         val picker = Spinner(this).apply {
             contentDescription = "光影特效"
             adapter = ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,EffectCatalog.all.map { it.name })
             setSelection(renderer.effectIndex)
             onItemSelectedListener = object:AdapterView.OnItemSelectedListener {
                 override fun onItemSelected(parent:AdapterView<*>?,view:View?,position:Int,id:Long) {
-                    if (position != renderer.effectIndex) renderer.selectEffect(position)
+                    if (position != renderer.effectIndex) {
+                        renderer.selectEffect(position)
+                        backgroundControl.isChecked = renderer.backgroundEnabled
+                    }
                 }
                 override fun onNothingSelected(parent:AdapterView<*>?) {}
             }
         }
         panel.addView(picker,LinearLayout.LayoutParams(-1,dp(44)).apply { bottomMargin=dp(8) })
-        val backgroundControl = CheckBox(this).apply {
-            text = "显示背景"; setTextColor(Color.WHITE)
-            isChecked = renderer.backgroundEnabled
-            setOnCheckedChangeListener { _, checked -> renderer.setBackgroundEnabled(checked) }
-        }
         (audioButton.parent as? ViewGroup)?.removeView(audioButton)
         val audioControl = LinearLayout(this).apply {
             gravity = Gravity.CENTER

@@ -61,7 +61,7 @@ final class EffectRenderer: NSObject, MTKViewDelegate {
     private let inflight = DispatchSemaphore(value: 3)
     private var lastTick: CFTimeInterval = CACurrentMediaTime()
     private var elapsed: Float = 0
-    private let backgroundPixels: MTLBuffer
+    private let backgroundPixels: [MTLBuffer]
     var backgroundEnabled = true
     var intensity: Float = 1
     var audioFeatures = AudioFeatures.silent
@@ -79,13 +79,18 @@ final class EffectRenderer: NSObject, MTKViewDelegate {
         guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue() else {
             throw NSError(domain: "Luma", code: 1, userInfo: [NSLocalizedDescriptionKey: "设备不支持 Metal"])
         }
-        let imageURL = Bundle.main.url(forResource: "bg", withExtension: "rgba", subdirectory: "Background")
-        let imageData = try imageURL.map { try Data(contentsOf: $0) } ?? Data(repeating: 0, count: 8)
-        guard let background = imageData.withUnsafeBytes({ device.makeBuffer(bytes: $0.baseAddress!, length: $0.count, options: .storageModeShared) }) else {
-            throw NSError(domain: "Luma", code: 2, userInfo: [NSLocalizedDescriptionKey: "无法载入背景"])
+        var backgrounds = [MTLBuffer]()
+        for name in ["bg", "cyber-1", "cyber-2", "cyber-3", "cyber-4", "cyber-5"] {
+            guard let url = Bundle.main.url(forResource: name, withExtension: "rgba", subdirectory: "Background") else {
+                throw NSError(domain: "Luma", code: 2, userInfo: [NSLocalizedDescriptionKey: "缺少背景资源：\(name)"])
+            }
+            let data = try Data(contentsOf: url)
+            guard data.count >= 8, let buffer = data.withUnsafeBytes({ device.makeBuffer(bytes: $0.baseAddress!, length: $0.count, options: .storageModeShared) }) else {
+                throw NSError(domain: "Luma", code: 2, userInfo: [NSLocalizedDescriptionKey: "无法载入背景：\(name)"])
+            }
+            backgrounds.append(buffer)
         }
-        self.backgroundPixels = background
-        self.backgroundEnabled = imageURL != nil
+        self.backgroundPixels = backgrounds
         self.device = device
         self.queue = queue
         view.device = device
@@ -111,6 +116,7 @@ final class EffectRenderer: NSObject, MTKViewDelegate {
             case .success(let pipeline):
                 self.pipeline = pipeline
                 self.effect = effect
+                if effect.id == "cyber" { self.backgroundEnabled = true }
                 self.audioReleaseSpeed = SIMD4(repeating: 3)
                 for i in self.ringDynamics.indices { self.ringDynamics[i] = RingLightDynamics() }
                 self.elapsed = 0
@@ -141,7 +147,7 @@ final class EffectRenderer: NSObject, MTKViewDelegate {
         params.background.x = backgroundEnabled ? 1 : 0
         params.audio = audioLevels
         params.motion = SIMD4(audioBeat, audioDrive, audioEnabled ? 1 : 0, 0)
-        encoder.setFragmentBuffer(backgroundPixels, offset: 0, index: 2)
+        encoder.setFragmentBuffer(currentBackground(), offset: 0, index: 2)
         encoder.setRenderPipelineState(pipeline)
         encoder.setFragmentBytes(&params, length: MemoryLayout<RenderUniforms>.stride, index: 0)
         spectrum.withUnsafeBytes { encoder.setFragmentBytes($0.baseAddress!, length: $0.count, index: 1) }
@@ -195,6 +201,12 @@ final class EffectRenderer: NSObject, MTKViewDelegate {
         audioDrive += delta * (audioLevels.x * 1.5 + audioLevels.y * 2 + audioBeat * 1.4)
     }
 
+    private func currentBackground() -> MTLBuffer {
+        guard effect.id == "cyber" else { return backgroundPixels[0] }
+        let strength = audioEnabled ? min(max(audioLevels.x / 1.35, 0), 1) : 0
+        return backgroundPixels[1 + min(4, Int(strength * 5))]
+    }
+
     #if os(macOS)
     // Deterministic, real GPU render for visual verification and exported previews.
     func snapshot(to url: URL, time: Float, width: Int = 1440, height: Int = 1080) throws {
@@ -211,7 +223,7 @@ final class EffectRenderer: NSObject, MTKViewDelegate {
         u.background.x = backgroundEnabled ? 1 : 0
         u.audio = audioLevels
         u.motion = SIMD4(audioBeat, audioDrive, audioEnabled ? 1 : 0, 0)
-        encoder.setFragmentBuffer(backgroundPixels, offset: 0, index: 2)
+        encoder.setFragmentBuffer(currentBackground(), offset: 0, index: 2)
         encoder.setRenderPipelineState(pipeline)
         encoder.setFragmentBytes(&u, length: MemoryLayout<RenderUniforms>.stride,index: 0)
         spectrum.withUnsafeBytes { encoder.setFragmentBytes($0.baseAddress!, length: $0.count, index: 1) }

@@ -67,6 +67,7 @@ class VulkanSurfaceRenderer(
         require(index in EffectCatalog.all.indices)
         if (index == effectIndex) return
         effectIndex = index; elapsed = 0.0; lastFrame = 0
+        if (EffectCatalog.all[index].id == "cyber") backgroundEnabled = true
         audioReleaseSpeed.fill(3f)
         ringDynamics = Array(4) { RingLightDynamics() }
         redraw()

@@ -1,6 +1,7 @@
 #define FX_PIXEL_Y_DOWN 1
-cbuffer Params : register(b0) { float2 resolution; float time; float intensity; float4 background; };
+cbuffer Params : register(b0) { float2 resolution; float time; float intensity; float4 audio; float4 motion; float4 background; };
 StructuredBuffer<uint> bgPixels : register(t0);
+StructuredBuffer<float> spectrum : register(t1);
 struct VertexOut { float4 position : SV_POSITION; };
 VertexOut VSMain(uint id : SV_VertexID) {
  float2 p[3]={float2(-1,-1),float2(-1,3),float2(3,-1)};
@@ -92,39 +93,6 @@ float3 fxCyberBeams(float3 color,float2 pixel,float2 size,float2 imageSize,float
     light*=0.65+0.35*clamp(intensity/1.8,0.0,1.0);
     return 1.0-(1.0-color)*(1.0-light);
 }
-// Fine center waveform: 256 real FFT bands, rotated clockwise 270 degrees.
-// Frequency runs from bottom to top; the panel meter keeps its original layout.
-float2 fxSpectrumPosition(float2 pixel,float2 size) {
-    float2 p=(pixel-size*0.5)/min(size.x,size.y);
-    return float2(-p.y,p.x);
-}
-int fxSpectrumIndex(float2 pixel,float2 size) {
-    return int(clamp(floor((fxSpectrumPosition(pixel,size).x+0.17)/0.34*256.0),0.0,255.0));
-}
-float3 fxSpectrumOverlay(float3 color,float2 pixel,float2 size,float level) {
-    float m=min(size.x,size.y);
-    float2 p=fxSpectrumPosition(pixel,size);
-    if(abs(p.x)>0.17 || abs(p.y)>0.075) return color;
-    float coordinate=(p.x+0.17)/0.34*256.0;
-    float taper=pow(max(0.0,1.0-abs(frac(coordinate)-0.5)*2.0),0.6);
-    // Gentle frequency equalization, independent from the panel meter and ring scatter.
-    // Do not normalize each frame to its loudest bin: sustained bass must retain headroom.
-    float frequencyPosition=clamp(coordinate/256.0,0.0,1.0);
-    float equalizer=lerp(0.62,0.78,smoothstep(0.17,0.55,frequencyPosition));
-    equalizer=lerp(equalizer,0.92,smoothstep(0.65,0.90,frequencyPosition));
-    float signal=smoothstep(0.035,0.98,clamp(level,0.0,1.0)*equalizer*0.94);
-    float response=pow(signal,1.35);
-    float edge=1.0-smoothstep(0.145,0.17,abs(p.x));
-    float height=0.0004+0.072*response*(0.35+0.65*taper)*edge;
-    float vertical=abs(p.y)/max(height,0.0001);
-    float coverage=1.0-smoothstep(height-0.65/m,height+0.65/m,abs(p.y));
-    float3 warm=lerp(float3(1.0,0.92,0.04),float3(1.0,0.27,0.015),smoothstep(0.15,1.0,vertical));
-    float3 cool=lerp(float3(0.88,1.0,0.03),float3(0.12,0.85,0.38),smoothstep(0.12,1.0,vertical));
-    // Rotating the original overlay places warm peaks on the left, cool on the right.
-    float3 waveform=p.y<0.0?warm:cool;
-    float alpha=coverage*(0.7+response*0.25);
-    return lerp(color,waveform,alpha);
-}
 #define FX_CENTER_SPECTRUM 0
 float fxHash(float2 p) {
     return frac(sin(dot(p,float2(127.1,311.7)))*43758.5453);
@@ -139,6 +107,43 @@ float3 fxFinish(float3 light) {
 float3 fxShockwave(float r, float origin, float beat, float3 color) {
     float radius=origin+(1.0-beat)*0.23;
     return color*exp(-abs(r-radius)/0.0024)*beat*beat*0.72;
+}
+
+// Fine waveform: 256 FFT bands, drawn as a continuous contour in the upper
+// part of the viewport. Frequency runs from bottom to top.
+float2 fxSpectrumPosition(float2 pixel,float2 size) {
+    float centerY=size.y*(FX_PIXEL_Y_DOWN!=0?0.30:0.70);
+    float2 p=(pixel-float2(size.x*0.5,centerY))/min(size.x,size.y);
+    return float2(FX_PIXEL_Y_DOWN!=0?-p.y:p.y,p.x);
+}
+int fxSpectrumIndex(float2 pixel,float2 size) {
+    return int(clamp(floor((fxSpectrumPosition(pixel,size).x+0.17)/0.34*256.0),0.0,255.0));
+}
+float3 fxSpectrumOverlay(float3 color,float2 pixel,float2 size,float2 levels) {
+    float m=min(size.x,size.y);
+    float2 p=fxSpectrumPosition(pixel,size);
+    if(abs(p.x)>0.17 || abs(p.y)>0.075) return color;
+    float coordinate=(p.x+0.17)/0.34*256.0;
+    float level=lerp(levels.x,levels.y,frac(coordinate));
+    // Gentle frequency equalization, independent from the panel meter and ring scatter.
+    // Do not normalize each frame to its loudest bin: sustained bass must retain headroom.
+    float frequencyPosition=clamp(coordinate/256.0,0.0,1.0);
+    float equalizer=lerp(0.62,0.78,smoothstep(0.17,0.55,frequencyPosition));
+    equalizer=lerp(equalizer,0.92,smoothstep(0.65,0.90,frequencyPosition));
+    float signal=smoothstep(0.035,0.98,clamp(level,0.0,1.0)*equalizer*0.94);
+    float response=pow(signal,1.35);
+    float edge=1.0-smoothstep(0.145,0.17,abs(p.x));
+    float height=0.0004+0.072*response*edge;
+    float vertical=abs(p.y)/max(height,0.0001);
+    float coverage=1.0-smoothstep(height-0.65/m,height+0.65/m,abs(p.y));
+    // Use the same flowing rainbow and luminance balance as the three ring contours.
+    float3 palette=fxPalette(frequencyPosition+0.04);
+    palette*=palette;
+    float luminance=dot(palette,float3(0.2126,0.7152,0.0722));
+    palette*=0.72/max(luminance,0.001);
+    float3 waveform=fxFinish(palette*(1.0-0.3*smoothstep(0.25,1.0,vertical)));
+    float alpha=coverage*(0.7+response*0.25);
+    return lerp(color,waveform,alpha);
 }
 
 // Six separate ribbons create a broad, flowing aurora curtain.
@@ -175,15 +180,25 @@ float3 renderEffect(float2 pixel, float2 size, float time, float intensity, floa
 }
 
 float4 PSMain(VertexOut v) : SV_TARGET {
+ float2 p=v.position.xy-resolution*0.5;
+ float index=frac(atan2(p.y,p.x)/6.2831853+0.5)*32.0;
+ int lo=int(floor(index));
+ float band=lerp(spectrum[lo],spectrum[(lo+1)%32],frac(index));
+ float4 ringMotion=motion;ringMotion.w=band;
  float2 effectPixel=v.position.xy;
  float2 effectSize=resolution;
- float3 color=renderEffect(effectPixel,effectSize,time,intensity,float4(0.0,0.0,0.0,0.0),float4(0.0,0.0,0.0,0.0));
+ float3 color=renderEffect(effectPixel,effectSize,time,intensity,audio,ringMotion);
 
  if(background.x>0.5) {
   float2 imageSize=float2(bgPixels[0],bgPixels[1]);
   float3 backdrop=fxBackgroundColor(v.position.xy,resolution,imageSize);
   color=fxOverBackground(color,backdrop);
  }
- color=fxCyberBeams(color,v.position.xy,resolution,float2(bgPixels[0],bgPixels[1]),time,intensity,float4(0.0,0.0,0.0,0.0),float4(0.0,0.0,0.0,0.0),0.0);
+ if(motion.z>0.5 && FX_CENTER_SPECTRUM!=0) {
+  int fineIndex=fxSpectrumIndex(v.position.xy,resolution);
+  float2 fineLevels=float2(spectrum[32+fineIndex],spectrum[32+min(fineIndex+1,255)]);
+  color=fxSpectrumOverlay(color,v.position.xy,resolution,fineLevels);
+ }
+ color=fxCyberBeams(color,v.position.xy,resolution,float2(bgPixels[0],bgPixels[1]),time,intensity,audio,motion,0.0);
  return float4(color,1);
 }

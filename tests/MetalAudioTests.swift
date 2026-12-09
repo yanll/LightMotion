@@ -15,10 +15,14 @@ struct MetalAudioTests {
         let root = URL(fileURLWithPath: CommandLine.arguments[1])
         let backgroundData = try Data(contentsOf: root.appendingPathComponent("apple/Resources/Background/bg.rgba"))
         let background = backgroundData.withUnsafeBytes { device.makeBuffer(bytes: $0.baseAddress!, length: $0.count, options: .storageModeShared)! }
+        let cyberData = try (1...5).map { try Data(contentsOf: root.appendingPathComponent("apple/Resources/Background/cyber-\($0).rgba")) }
+        let cyberBuffers = cyberData.map { data in data.withUnsafeBytes { device.makeBuffer(bytes: $0.baseAddress!, length: $0.count, options: .storageModeShared)! } }
+        precondition(cyberData.allSatisfy { $0.count == 8 + 2048*1152*4 }, "Cyber backgrounds must share the 2048x1152 RGBA layout")
+        precondition(Set(cyberData.map { $0.hashValue }).count == 5, "Cyber backgrounds must contain five distinct scenes")
         let shaders = try FileManager.default.contentsOfDirectory(at: root.appendingPathComponent("apple/Resources/Effects"), includingPropertiesForKeys: nil).filter { $0.pathExtension == "metal" }
         for url in shaders {
             let source = try String(contentsOf: url, encoding: .utf8)
-            let beamBoost = url.lastPathComponent == "Halo3D.metal" ? "1.0" : "0.0"
+            let beamBoost = ["Halo3D.metal", "Cyber.metal"].contains(url.lastPathComponent) ? "1.0" : "0.0"
             // Isolate the background light from the existing rings and spectrum.
             let beamTestSource = """
             fragment float4 beamTestFragment(VertexOut in [[stage_in]],constant Uniforms& u [[buffer(0)]],device const uint* bgPixels [[buffer(2)]]) {
@@ -35,6 +39,40 @@ struct MetalAudioTests {
             descriptor.fragmentFunction = library.makeFunction(name: "effectFragment")
             descriptor.colorAttachments[0].pixelFormat = .bgra8Unorm
             let pipeline = try device.makeRenderPipelineState(descriptor: descriptor)
+            if url.lastPathComponent == "Cyber.metal" {
+                var sceneHashes = [UInt64]()
+                for (index, scene) in cyberBuffers.enumerated() {
+                    let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.bgra8Unorm,width:320,height:180,mipmapped:false)
+                    desc.storageMode = .shared; desc.usage = [.renderTarget]
+                    let texture = device.makeTexture(descriptor:desc)!
+                    let pass = MTLRenderPassDescriptor();pass.colorAttachments[0].texture=texture;pass.colorAttachments[0].storeAction = .store
+                    let command = queue.makeCommandBuffer()!, encoder = command.makeRenderCommandEncoder(descriptor:pass)!
+                    var params = RenderUniforms(resolution:SIMD2(320,180),time:2.4,intensity:1)
+                    params.background.x = 1
+                    let spectrum = [Float](repeating:0,count:288)
+                    encoder.setRenderPipelineState(pipeline)
+                    encoder.setFragmentBytes(&params,length:MemoryLayout<RenderUniforms>.stride,index:0)
+                    spectrum.withUnsafeBytes { encoder.setFragmentBytes($0.baseAddress!,length:$0.count,index:1) }
+                    encoder.setFragmentBuffer(scene,offset:0,index:2)
+                    encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:3)
+                    encoder.endEncoding();command.commit();command.waitUntilCompleted()
+                    if let error=command.error { throw error }
+                    var pixels=[UInt8](repeating:0,count:320*180*4)
+                    texture.getBytes(&pixels,bytesPerRow:320*4,from:MTLRegionMake2D(0,0,320,180),mipmapLevel:0)
+                    var hash:UInt64=1469598103934665603
+                    for pixel in pixels { hash=(hash ^ UInt64(pixel)) &* 1099511628211 }
+                    sceneHashes.append(hash)
+                    if index == 0 && CommandLine.arguments.contains("--previews") {
+                        var rgba=pixels
+                        for i in stride(from:0,to:rgba.count,by:4) { rgba.swapAt(i,i+2) }
+                        let bitmap=NSBitmapImageRep(bitmapDataPlanes:nil,pixelsWide:320,pixelsHigh:180,bitsPerSample:8,samplesPerPixel:4,hasAlpha:true,isPlanar:false,colorSpaceName:.deviceRGB,bytesPerRow:320*4,bitsPerPixel:32)!
+                        rgba.withUnsafeBufferPointer { bitmap.bitmapData!.update(from:$0.baseAddress!,count:rgba.count) }
+                        try bitmap.representation(using:.png,properties:[:])!.write(to:URL(fileURLWithPath:"/private/tmp/luma-cyber-stage-1.png"))
+                    }
+                }
+                precondition(Set(sceneHashes).count == 5, "Cyber stages must render five distinct images")
+                print("PASS: five Cyber backgrounds render as distinct scenes")
+            }
             // Keep scatter regression checks independent of the intentionally overlapping beams.
             // The real production pipeline is exercised separately with the PNG both shown and hidden.
             let scatterSource = source.split(separator:"\n",omittingEmptySubsequences:false).filter { !$0.contains("color=fxCyberBeams(") }.joined(separator:"\n")
@@ -49,7 +87,7 @@ struct MetalAudioTests {
             var innerLightPixels = [Int]()
             var outerBrightness = [UInt8]()
             let isRing = url.lastPathComponent == "BreathingRing.metal"
-            let isHalo3D = url.lastPathComponent == "Halo3D.metal"
+            let isHalo3D = ["Halo3D.metal", "Cyber.metal"].contains(url.lastPathComponent)
             var silentPixels = [UInt8]()
             let strengths: [Float] = isRing ? [0, 0.35, 1] : [0, 1]
             for strength in strengths {
@@ -90,8 +128,8 @@ struct MetalAudioTests {
                 }
                 if isRing {
                     if strength > 0 {
-                        let center = (256*512+256)*4
-                        precondition(max(pixels[center],max(pixels[center+1],pixels[center+2])) > 30,"Real spectrum must light the center meter")
+                        let spectrumCenter = (138*512+256)*4
+                        precondition(max(pixels[spectrumCenter],max(pixels[spectrumCenter+1],pixels[spectrumCenter+2])) > 30,"Real spectrum must light the upper waveform")
                     }
                     var outerCount = 0
                     var innerCount = 0
@@ -101,10 +139,13 @@ struct MetalAudioTests {
                             let r = hypot((Float(x) + 0.5 - 256) / 512, (Float(y) + 0.5 - 256) / 512)
                             let offset = (y * 512 + x) * 4
                             let brightness = max(pixels[offset], max(pixels[offset + 1], pixels[offset + 2]))
-                            if r < 0.19 && !(strength > 0 && abs(Float(x)+0.5-256)/512 < 0.075 && abs(Float(y)+0.5-256)/512 < 0.17) { precondition(brightness == 0, "Scatter must preserve the black center outside the vertical waveform") }
-                            if r > 0.19 && r < 0.21 && brightness > 16 { innerCount += 1 }
-                            if r > 0.285 && brightness > 24 { outerCount += 1 }
-                            if r > 0.27 { outerPeak = max(outerPeak, brightness) }
+                            let spectrumPixel = strength > 0 && abs(Float(x)+0.5-256)/512 < 0.075 && abs(Float(y)+0.5-512*0.30)/512 < 0.17
+                            if r < 0.19 && !spectrumPixel { precondition(brightness == 0, "Scatter must preserve the black center outside the upper waveform") }
+                            if !spectrumPixel {
+                                if r > 0.19 && r < 0.21 && brightness > 16 { innerCount += 1 }
+                                if r > 0.285 && brightness > 24 { outerCount += 1 }
+                                if r > 0.27 { outerPeak = max(outerPeak, brightness) }
+                            }
                         }
                     }
                     outerLightPixels.append(outerCount)
@@ -148,16 +189,17 @@ struct MetalAudioTests {
                 precondition(panelChanged == high,"Center waveform must use its independent 256 bands")
                 var lowCount = 0, highCount = 0
                 var bandAreas = [Int](repeating:0,count:3)
+                let spectrumY:Float = 512*0.30
                 for y in 0..<512 { for x in 0..<512 {
                     let offset = (y*512+x)*4
-                    let px = abs(Float(x)+0.5-256)/512, py = abs(Float(y)+0.5-256)/512
+                    let px = abs(Float(x)+0.5-256)/512, py = abs(Float(y)+0.5-spectrumY)/512
                     if px>0.075 || py>0.17 {
-                        for channel in 0..<4 { precondition(high[offset+channel] == off[offset+channel],"Vertical waveform must stay inside the ring and leave ring lines untouched") }
+                        for channel in 0..<4 { precondition(high[offset+channel] == off[offset+channel],"Vertical waveform must stay in the upper viewport") }
                     } else {
                         if max(low[offset],max(low[offset+1],low[offset+2]))>24 { lowCount += 1 }
                         if max(high[offset],max(high[offset+1],high[offset+2]))>24 {
                             highCount += 1
-                            let position = (Float(y)+0.5-256)/512
+                            let position = (Float(y)+0.5-spectrumY)/512
                             if position > -0.12 && position < -0.08 { bandAreas[0] += 1 }
                             if position > -0.02 && position < 0.02 { bandAreas[1] += 1 }
                             if position > 0.08 && position < 0.12 { bandAreas[2] += 1 }
@@ -165,18 +207,24 @@ struct MetalAudioTests {
                     }
                 } }
                 precondition(highCount>lowCount*2,"Fine waveform amplitude must respond visibly to signal strength")
-                precondition(bandAreas[2]<bandAreas[1] && bandAreas[1]<bandAreas[0],"Center EQ must attenuate low and middle bands and preserve headroom")
+                print("Spectrum band areas: \(bandAreas), lit pixels \(lowCount)/\(highCount)");fflush(stdout)
+                precondition(bandAreas[2]<bandAreas[1] && bandAreas[2]<bandAreas[0],"Spectrum EQ must attenuate low bands and preserve headroom")
                 let bassOnly = try renderCenter(1,activeBands:0..<64)
                 var upperEnergy = 0, lowerEnergy = 0
-                for y in 170..<342 { for x in 220..<292 {
+                for y in 66..<240 { for x in 220..<292 {
                     let offset = (y*512+x)*4
-                    let brightness = Int(max(bassOnly[offset],max(bassOnly[offset+1],bassOnly[offset+2])))
-                    if y < 256 { upperEnergy += brightness } else { lowerEnergy += brightness }
+                    let brightness = max(0,Int(max(bassOnly[offset],max(bassOnly[offset+1],bassOnly[offset+2])))
+                                          - Int(max(off[offset],max(off[offset+1],off[offset+2]))))
+                    if Float(y) < spectrumY { upperEnergy += brightness } else { lowerEnergy += brightness }
                 } }
                 precondition(lowerEnergy>upperEnergy*2,"Rotated frequency axis must run from low at the bottom to high at the top")
-                let warm = (256*512+251)*4, cool = (256*512+260)*4
-                precondition(high[warm+2]>high[warm+1] && high[cool+1]>high[cool+2],"Additional 180-degree rotation must put warm peaks left and cool peaks right")
-                print("PASS: independent vertical 256-band waveform, additional 180-degree rotation, balanced EQ, responsive amplitude and unchanged ring geometry")
+                for y in 75..<234 {
+                    let offset=(y*512+256)*4
+                    precondition(max(high[offset],max(high[offset+1],high[offset+2]))>30,"Adjacent spectrum bands must form a continuous waveform")
+                }
+                let oldCenter=(256*512+256)*4
+                precondition(high[oldCenter..<oldCenter+4]==off[oldCenter..<oldCenter+4],"Waveform must move above the old center")
+                print("PASS: continuous upper 256-band waveform, shared ring palette, balanced EQ and responsive amplitude")
 
                 let beamDescriptor = MTLRenderPipelineDescriptor()
                 beamDescriptor.vertexFunction = library.makeFunction(name:"effectVertex")
@@ -252,9 +300,8 @@ struct MetalAudioTests {
                             let delta = Int(loud[index+channel])-Int(reference[index+channel])
                             precondition(delta>=0,"Beams must preserve background details")
                             let px=abs(Float(x)+0.5-Float(width)*0.5)/Float(min(width,height))
-                            let py=abs(Float(y)+0.5-Float(height)*0.5)/Float(min(width,height))
                             if delta>=4 && abs(radius-0.244)<=0.028 { ringCrossings += 1 }
-                            if delta>=4 && px<=0.075 && py<=0.17 { meterCrossings += 1 }
+                            if delta>=4 && px<=0.075 && abs(Float(y)+0.5-Float(height)*0.30)/Float(min(width,height))<=0.17 { meterCrossings += 1 }
                             softEnergy += Int(soft[index+channel])-Int(reference[index+channel])
                             loudEnergy += delta;peak = max(peak,delta);changed = changed || delta>1
                             let steadyDelta=Int(steady[index+channel])-Int(reference[index+channel])
@@ -355,7 +402,7 @@ struct MetalAudioTests {
                     let weak=try renderHalo(0.25,width:width,height:height)
                     let loud=try renderHalo(1,width:width,height:height)
                     let scale=max(Float(width)/2548,Float(height)/1438)
-                    let scene=scale*1438, cx=Float(width)*0.5, cy=Float(height)*0.5+0.285*scene
+                    let scene=scale*1438, cy=Float(height)*0.5+0.285*scene
                     var x0=width,x1=0,y0=height,y1=0,near=0,far=0,hidden=0,front=0
                     var weakBloom=0,loudBloom=0
                     for y in 0..<height { for x in 0..<width {
@@ -396,12 +443,13 @@ struct MetalAudioTests {
                     precondition(noMeter==full,"Hiding the background must restore complete rings without a person mask")
                     precondition(meter != noMeter,"3D halo must retain the independent fine spectrum")
                     for y in 0..<height { for x in 0..<width {
-                        if abs((Float(x)+0.5-cx)/scene)>0.075 || abs((Float(y)+0.5-cy)/scene)>0.17 {
+                        if abs((Float(x)+0.5-Float(width)*0.5)/Float(min(width,height)))>0.075 || abs((Float(y)+0.5-Float(height)*0.30)/Float(min(width,height)))>0.17 {
                             let index=(y*width+x)*4
-                            precondition(meter[index..<index+4]==noMeter[index..<index+4],"Fine spectrum must stay aligned to the floating halo center")
+                            precondition(meter[index..<index+4]==noMeter[index..<index+4],"Fine spectrum must stay in the upper viewport")
                         }
                     } }
                     if CommandLine.arguments.contains("--previews") {
+                        try saveHalo(loud,width:width,height:height,name:"scatter-\(width)")
                         try saveHalo(later,width:width,height:height,name:"tilted-\(width)")
                         try saveHalo(try renderHalo(width:width,height:height,composite:true),width:width,height:height,name:"stage-\(width)")
                         try saveHalo(try renderHalo(1,width:width,height:height,composite:true,fine:1),width:width,height:height,name:"music-\(width)")

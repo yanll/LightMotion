@@ -217,7 +217,9 @@ final class EffectsViewController: UIViewController {
         let effect = EffectDefinition.all[effectPicker.selectedSegmentIndex]
         renderer.select(effect) { [weak self] result in
             guard let self = self else { return }
-            if case .failure(let error) = result {
+            if case .success = result {
+                self.backgroundSwitch.isOn = self.renderer.backgroundEnabled
+            } else if case .failure(let error) = result {
                 self.effectPicker.selectedSegmentIndex = EffectDefinition.all.firstIndex(of: self.renderer.effect) ?? 0
                 let alert = UIAlertController(title: "无法载入特效", message: error.localizedDescription, preferredStyle: .alert)
                 alert.addAction(UIAlertAction(title: "好", style: .default))

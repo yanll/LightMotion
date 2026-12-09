@@ -20,5 +20,13 @@
     "shader": "Halo3D",
     "ringAudio": true,
     "centerSpectrum": true
+  },
+  {
+    "id": "cyber",
+    "name": "赛博",
+    "description": "3D光环与五档随音乐变化的赛博舞台",
+    "shader": "Cyber",
+    "ringAudio": true,
+    "centerSpectrum": true
   }
 ]

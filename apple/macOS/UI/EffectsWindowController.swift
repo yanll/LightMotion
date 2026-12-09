@@ -201,7 +201,9 @@ final class EffectsWindowController: NSWindowController, NSWindowDelegate {
         renderer.select(effect) { [weak self] result in
             guard let self = self else { return }
             switch result {
-            case .success: self.metalView.draw()
+            case .success:
+                self.backgroundCheckbox.state = self.renderer.backgroundEnabled ? .on : .off
+                self.metalView.draw()
             case .failure(let error):
                 self.effectPicker.selectItem(at: EffectDefinition.all.firstIndex(of: self.renderer.effect) ?? 0)
                 if let window = self.window { NSAlert(error: error).beginSheetModal(for: window) }

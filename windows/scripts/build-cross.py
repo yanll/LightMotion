@@ -21,9 +21,10 @@ for arch, target in (('arm64', 'aarch64-windows-gnu'), ('x86', 'x86-windows-gnu'
     app = out / f'光影动效-Windows-{arch}.exe'
     installer = out / f'光影动效-Windows-{arch}-安装包.exe'
     subprocess.run(flags + [str(r / 'windows/src/main.cpp'),
+                            str(r / 'windows/src/audio/LoopbackCapture.cpp'),
                             str(r / 'windows/src/rendering/D3D12Renderer.cpp'),
                             '-o', str(app), '-ld3d12', '-ldxgi', '-ld3dcompiler_47',
-                            '-luser32', '-lgdi32', '-lcomctl32', '-lole32', '-luuid'], check=True)
+                            '-luser32', '-lgdi32', '-lcomctl32', '-lole32', '-luuid', '-lksuser'], check=True)
     payload = app.read_bytes()
     header = r / 'windows/src/payload.generated.h'
     header.write_text('#pragma once\nstatic const unsigned char kPayload[] = {\n' +

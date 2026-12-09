@@ -60,7 +60,7 @@ float3 renderEffect(float2 pixel, float2 size, float time,
 | --- | --- | --- |
 | Apple Metal | 64 字节：基础 16 字节，audio / motion / background 各 16 字节 | 288 个 Float（32 段面板 + 256 段中心）另绑 fragment buffer(1)，背景另绑 buffer(2)；macOS Core Audio Tap 与 iOS 27+ ScreenCaptureKit 采集 |
 | Android Vulkan | 64 字节 push constants：基础 / audio / motion / background | Activity 从平台采集接口接收分析结果，经 JNI 逐帧传给 shader |
-| Windows D3D12 | 32 字节参数：resolution / time / intensity / background | 生成入口传零 audio / motion |
+| Windows D3D12 | 64 字节根常量：基础 / audio / motion / background | WASAPI loopback 特征快照和 288 个 Float 的独立频谱缓冲 |
 
 生成器为 Metal / HLSL 定义 `FX_PIXEL_Y_DOWN=1`，GLSL 为 0。生命光环据此统一角度方向，使用 `ringAngle = a + time × rotationSpeed`。三环角速度为 0.044、0.064、0.032 弧度/秒，以播放时间独立驱动；音频不修改这三个值。
 
@@ -68,7 +68,7 @@ float3 renderEffect(float2 pixel, float2 size, float time,
 
 每个生成着色器单独编译，公共函数以 `fx` 为前缀，效果间不共享可变全局状态。纯黑背景是视觉目标；极光流带当前仍在着色器中加入深色底光。
 
-静态背景源为 `design/imgs/bg.png`。`scripts/background_asset.py` 由共享生成器调用，将 8 位 RGB/RGBA PNG 无损转换为小端宽高头与 RGBA 像素缓冲；生成文件忽略版本控制。Metal 绑定 buffer(2)，Vulkan 使用只读 storage buffer 描述符，另以每帧独立的 1,152 字节频谱缓冲避免 CPU/GPU 读写冲突，D3D12 使用根 SRV；缓冲只在初始化上传一次，交换链重建时复用。`design/shaders/background.shader` 统一居中等比铺满、双线性采样和屏幕混合公式。PNG 本身保持静态；音频只驱动其上方独立的融合光束层，不改变主体几何或转速，关闭背景时跳过 PNG 合成，后续仍绘制音频光束。Windows 资源 102 内嵌背景，Apple 以 Background 目录打包，Android 以 assets 打包。
+常规背景源为 `design/imgs/bg.png`；赛博效果另有五张随音量切换的背景。`scripts/background_asset.py` 由共享生成器调用，将 8 位 RGB/RGBA PNG 转换为小端宽高头与 RGBA 像素缓冲。Metal 绑定 buffer(2)，Vulkan 使用只读 storage buffer 描述符，D3D12 使用根 SRV；三端均绑定 288 个 Float 的频谱。`design/shaders/background.shader` 统一居中等比铺满、双线性采样和屏幕混合公式。关闭背景时跳过 PNG 合成，后续仍绘制音频光束。Windows 资源 102–107 内嵌常规背景和赛博背景，Apple 以 Background 目录打包，Android 以 assets 打包。
 
 ## 界面与播放
 
@@ -128,4 +128,4 @@ iOS 已使用原 Personal Team 导出可安装的开发 IPA；签名描述文件
 
 ## 赛博背景光束合成
 
-`design/shaders/beams.shader` 是三个特效共用的背景增强层，3D 光环使用更高的持续亮度与峰值；生成器将其同步到 Metal、Vulkan GLSL 与 D3D12 HLSL。顺序为 PNG 等比裁切采样 → 与主体屏幕混合 → 中央细频谱 → 同坐标光束屏幕混合。复用现有 audio / motion / background 参数，不改变缓冲 ABI 或平台采集接口。光束在静音或音频关闭时消失，背景开关仅控制 PNG 显示，Windows 零音频输入不会闪动；不使用环线或中央遮罩，光束可穿越人物、光环及频谱，交叉处单独限亮。GPU 检查分别隔离背景层验证强弱信号、零输入、音频开关、跨越光环及频谱、亮度与覆盖范围，以及普通音乐可见度、相同频段强度下的鼓点闪动差异、方形、横屏和竖屏视口；不替代真机性能与音乐观感验收。
+`design/shaders/beams.shader` 是四个特效共用的背景增强层，3D 光环和赛博使用更高的持续亮度与峰值；生成器将其同步到 Metal、Vulkan GLSL 与 D3D12 HLSL。顺序为 PNG 等比裁切采样 → 与主体屏幕混合 → 中央细频谱 → 同坐标光束屏幕混合。复用现有 audio / motion / background 参数；Windows 已扩充到与其余平台一致的 64 字节参数和 288 段频谱。光束在静音或音频关闭时消失，背景开关仅控制 PNG 显示；不使用环线或中央遮罩，光束可穿越人物、光环及频谱，交叉处单独限亮。GPU 检查分别隔离背景层验证强弱信号、零输入、音频开关、跨越光环及频谱、亮度与覆盖范围，以及普通音乐可见度、相同频段强度下的鼓点闪动差异、方形、横屏和竖屏视口；不替代真机性能与音乐观感验收。

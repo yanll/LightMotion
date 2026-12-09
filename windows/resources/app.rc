@@ -1,1 +1,7 @@
 101 ICON "AppIcon.ico"
+102 RCDATA "bg.rgba"
+103 RCDATA "cyber-1.rgba"
+104 RCDATA "cyber-2.rgba"
+105 RCDATA "cyber-3.rgba"
+106 RCDATA "cyber-4.rgba"
+107 RCDATA "cyber-5.rgba"

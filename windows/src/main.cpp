@@ -9,13 +9,15 @@
 #include <algorithm>
 #include <string>
 #include <cwchar>
+#include <cstring>
 #include "rendering/D3D12Renderer.h"
 #include "effects.generated.h"
 
 static HWND mainWindow,canvas,settingsButton,settingsPanel,audioButton,backgroundCheckbox,slider,sensitivitySlider,effectPicker,intensityValue,sensitivityValue;
 static D3D12Renderer* renderer=nullptr;
+static LoopbackCapture audioCapture;
 static bool active=true,dirty=true;
-static bool settingsVisible=false,backgroundEnabled=true;
+static bool settingsVisible=false,backgroundEnabled=true,audioEnabled=false;
 static float intensity=1.0f,elapsed=0;
 static size_t selectedEffect=0;
 static HBRUSH background=CreateSolidBrush(RGB(0,0,0));
@@ -38,14 +40,16 @@ static void updateValues(){
 static void drawAudioButton(const DRAWITEMSTRUCT* item){
     FillRect(item->hDC,&item->rcItem,panelBackground);
     int cx=(item->rcItem.left+item->rcItem.right)/2,cy=(item->rcItem.top+item->rcItem.bottom)/2;
-    // Playback capture is unavailable on Windows; keep the play action disabled.
-    HBRUSH brush=CreateSolidBrush(RGB(130,135,145));auto oldBrush=SelectObject(item->hDC,brush);auto oldPen=SelectObject(item->hDC,GetStockObject(NULL_PEN));
-    POINT points[]={{cx-px(10),cy-px(16)},{cx+px(16),cy},{cx-px(10),cy+px(16)}};
-    Polygon(item->hDC,points,3);SelectObject(item->hDC,oldPen);SelectObject(item->hDC,oldBrush);DeleteObject(brush);
+    HBRUSH brush=CreateSolidBrush(audioCapture.failed()?RGB(230,104,83):audioEnabled?RGB(77,223,188):RGB(235,238,245));auto oldBrush=SelectObject(item->hDC,brush);auto oldPen=SelectObject(item->hDC,GetStockObject(NULL_PEN));
+    if(audioEnabled){RECT a{cx-px(11),cy-px(15),cx-px(3),cy+px(15)},b{cx+px(3),cy-px(15),cx+px(11),cy+px(15)};FillRect(item->hDC,&a,brush);FillRect(item->hDC,&b,brush);}
+    else{POINT points[]={{cx-px(10),cy-px(16)},{cx+px(16),cy},{cx-px(10),cy+px(16)}};Polygon(item->hDC,points,3);}
+    SelectObject(item->hDC,oldPen);SelectObject(item->hDC,oldBrush);DeleteObject(brush);
 }
 
 static void selectEffect(size_t index){
-    try { if(renderer)renderer->selectEffect(index);selectedEffect=index;elapsed=0;dirty=true; }
+    try { if(renderer)renderer->selectEffect(index);selectedEffect=index;elapsed=0;dirty=true;
+        if(std::strcmp(kEffects[index].id,"cyber")==0){backgroundEnabled=true;SendMessageW(backgroundCheckbox,BM_SETCHECK,BST_CHECKED,0);}
+    }
     catch(const std::exception& error){if(effectPicker)SendMessageW(effectPicker,CB_SETCURSEL,selectedEffect,0);MessageBoxA(mainWindow,error.what(),"Effect error",MB_ICONERROR);}
 }
 static void positionOverlays(){
@@ -95,6 +99,7 @@ static LRESULT CALLBACK settingsProc(HWND hwnd,UINT msg,WPARAM w,LPARAM l){
     case WM_COMMAND:
         if(LOWORD(w)==6&&HIWORD(w)==BN_CLICKED){backgroundEnabled=SendMessageW(backgroundCheckbox,BM_GETCHECK,0,0)==BST_CHECKED;dirty=true;}
         else if(LOWORD(w)==2&&HIWORD(w)==CBN_SELCHANGE)selectEffect(static_cast<size_t>(SendMessageW(effectPicker,CB_GETCURSEL,0,0)));
+        else if(LOWORD(w)==5&&HIWORD(w)==BN_CLICKED){audioEnabled=!audioEnabled;if(audioEnabled)audioCapture.start();else audioCapture.stop();InvalidateRect(audioButton,nullptr,FALSE);dirty=true;}
         return 0;
     case WM_HSCROLL:
         if(reinterpret_cast<HWND>(l)==slider){intensity=0.3f+float(SendMessageW(slider,TBM_GETPOS,0,0))/100;dirty=true;}
@@ -158,7 +163,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
         SendMessageW(effectPicker,CB_SETCURSEL,0,0);
         backgroundCheckbox=CreateWindowW(L"BUTTON",L"显示背景",WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_AUTOCHECKBOX,0,0,1,1,settingsPanel,reinterpret_cast<HMENU>(6),instance,nullptr);
         SendMessageW(backgroundCheckbox,WM_SETFONT,reinterpret_cast<WPARAM>(fonts[0]),TRUE);SendMessageW(backgroundCheckbox,BM_SETCHECK,BST_CHECKED,0);
-        audioButton=CreateWindowW(L"BUTTON",L"播放音乐律动（Windows 暂不支持系统音频采集）",WS_CHILD|WS_VISIBLE|WS_DISABLED|BS_OWNERDRAW,0,0,1,1,settingsPanel,reinterpret_cast<HMENU>(5),instance,nullptr);
+        audioButton=CreateWindowW(L"BUTTON",L"音乐律动",WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_OWNERDRAW,0,0,1,1,settingsPanel,reinterpret_cast<HMENU>(5),instance,nullptr);
         SendMessageW(audioButton,WM_SETFONT,reinterpret_cast<WPARAM>(fonts[0]),TRUE);
         auto strength=CreateWindowW(L"STATIC",L"光强",WS_CHILD|WS_VISIBLE|SS_LEFT,px(16),px(60),px(120),px(20),settingsPanel,nullptr,instance,nullptr);
         SendMessageW(strength,WM_SETFONT,reinterpret_cast<WPARAM>(fonts[0]),TRUE);
@@ -166,7 +171,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
         SendMessageW(slider,TBM_SETRANGE,TRUE,MAKELONG(0,150));SendMessageW(slider,TBM_SETPOS,TRUE,70);
         auto sensitivityLabel=CreateWindowW(L"STATIC",L"灵敏度",WS_CHILD|WS_VISIBLE|SS_LEFT,px(16),px(120),px(120),px(20),settingsPanel,nullptr,instance,nullptr);
         SendMessageW(sensitivityLabel,WM_SETFONT,reinterpret_cast<WPARAM>(fonts[0]),TRUE);
-        sensitivitySlider=CreateWindowW(TRACKBAR_CLASSW,L"灵敏度",WS_CHILD|WS_VISIBLE|WS_DISABLED|TBS_NOTICKS,0,0,1,1,settingsPanel,nullptr,instance,nullptr);
+        sensitivitySlider=CreateWindowW(TRACKBAR_CLASSW,L"灵敏度",WS_CHILD|WS_VISIBLE|WS_TABSTOP|TBS_NOTICKS,0,0,1,1,settingsPanel,nullptr,instance,nullptr);
         SendMessageW(sensitivitySlider,TBM_SETRANGE,TRUE,MAKELONG(0,200));SendMessageW(sensitivitySlider,TBM_SETPOS,TRUE,100);
         intensityValue=CreateWindowW(L"STATIC",L"",WS_CHILD|WS_VISIBLE|SS_RIGHT,0,0,1,1,settingsPanel,nullptr,instance,nullptr);
         sensitivityValue=CreateWindowW(L"STATIC",L"",WS_CHILD|WS_VISIBLE|SS_RIGHT,0,0,1,1,settingsPanel,nullptr,instance,nullptr);
@@ -179,6 +184,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
         SetWindowPos(settingsButton,HWND_TOP,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_SHOWWINDOW);
         UpdateWindow(mainWindow);
         auto previous=std::chrono::steady_clock::now();bool running=true;
+        bool lastCaptureFailed=false;
         while(running){
             MSG message;while(PeekMessageW(&message,nullptr,0,0,PM_REMOVE)){
                 if(message.message==WM_QUIT){running=false;break;}
@@ -188,14 +194,17 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                 TranslateMessage(&message);DispatchMessageW(&message);
             }
             if(!running)break;
+            bool captureFailed=audioCapture.failed();
+            if(captureFailed!=lastCaptureFailed){lastCaptureFailed=captureFailed;InvalidateRect(audioButton,nullptr,FALSE);SetWindowTextW(audioButton,captureFailed?L"音频设备不可用，正在重试":L"音乐律动");}
             auto now=std::chrono::steady_clock::now();float dt=std::chrono::duration<float>(now-previous).count();previous=now;
             if(active&&!IsIconic(mainWindow)){
                 elapsed+=std::min(dt,0.1f);
                 {HANDLE ready=gpu.frameReady();if(MsgWaitForMultipleObjectsEx(1,&ready,100,QS_ALLINPUT,MWMO_INPUTAVAILABLE)==WAIT_OBJECT_0+1)continue;}
-                gpu.draw(elapsed,intensity,backgroundEnabled);dirty=false;
+                float sensitivity=0.5f+float(SendMessageW(sensitivitySlider,TBM_GETPOS,0,0))/100;
+                gpu.draw(elapsed,intensity,backgroundEnabled,audioEnabled,sensitivity,audioCapture.latest(),dt);dirty=false;
             }else{MsgWaitForMultipleObjectsEx(0,nullptr,INFINITE,QS_ALLINPUT,MWMO_INPUTAVAILABLE);previous=std::chrono::steady_clock::now();}
         }
-        renderer=nullptr;
+        audioCapture.stop();renderer=nullptr;
         for(auto f:fonts)DeleteObject(f);DeleteObject(background);DeleteObject(panelBackground);return 0;
     }catch(const std::exception& e){renderer=nullptr;MessageBoxA(nullptr,e.what(),"Luma renderer error",MB_ICONERROR);return 1;}
 }

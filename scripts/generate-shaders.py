@@ -36,8 +36,9 @@ vertex VertexOut effectVertex(uint id [[vertex_id]]) {
 }
 '''
 hlsl_header = '''#define FX_PIXEL_Y_DOWN 1
-cbuffer Params : register(b0) { float2 resolution; float time; float intensity; float4 background; };
+cbuffer Params : register(b0) { float2 resolution; float time; float intensity; float4 audio; float4 motion; float4 background; };
 StructuredBuffer<uint> bgPixels : register(t0);
+StructuredBuffer<float> spectrum : register(t1);
 struct VertexOut { float4 position : SV_POSITION; };
 VertexOut VSMain(uint id : SV_VertexID) {
  float2 p[3]={float2(-1,-1),float2(-1,3),float2(3,-1)};
@@ -62,13 +63,13 @@ native_background = """float3 fxBackgroundPixel(int x,int y) {
 """ + background_common
 hlsl_sources = []
 for effect in effects:
-    body = '#define FX_CENTER_SPECTRUM ' + ('1' if effect.get('centerSpectrum', False) else '0') + '\n' + common + '\n' + (ROOT / f"design/effects/{effect['id']}.shader").read_text()
-    beam_boost = '1.0' if effect['id'] == 'halo-3d' else '0.0'
+    body = '#define FX_CENTER_SPECTRUM ' + ('1' if effect.get('centerSpectrum', False) else '0') + '\n' + common + '\n' + spectrum_common + '\n' + (ROOT / f"design/effects/{effect['id']}.shader").read_text()
+    beam_boost = '1.0' if effect['id'] in ('halo-3d', 'cyber') else '0.0'
     layout = ''' float2 effectPixel=FX_PIXEL;
  float2 effectSize=FX_SIZE;
 '''
     visibility = ''
-    if effect['id'] == 'halo-3d':
+    if effect['id'] in ('halo-3d', 'cyber'):
         layout += ''' effectPixel=fxHalo3DPosition(FX_PIXEL,FX_SIZE,float2(bgPixels[0],bgPixels[1]));
  float haloSize=max(FX_SIZE.x/float(bgPixels[0]),FX_SIZE.y/float(bgPixels[1]))*float(bgPixels[1]);
  effectSize=float2(haloSize,haloSize);
@@ -76,9 +77,15 @@ for effect in effects:
         visibility = ' color*=fxHalo3DVisibility(FX_PIXEL,FX_SIZE,float2(bgPixels[0],bgPixels[1]),FX_BACKGROUND.x);\n'
     def scene(code, pixel, size, background, glsl=False):
         result = code.replace('FX_PIXEL',pixel).replace('FX_SIZE',size).replace('FX_BACKGROUND',background)
-        return result.replace('float2','vec2') if glsl else result
+        return result.replace('float2','vec2').replace('float4','vec4') if glsl else result
+    spectrum_overlay = ''' if(u.motion.z>0.5 && FX_CENTER_SPECTRUM!=0) {
+  int fineIndex=fxSpectrumIndex(FX_PIXEL,FX_SIZE);
+  float2 fineLevels=float2(spectrum[32+fineIndex],spectrum[32+min(fineIndex+1,255)]);
+  color=fxSpectrumOverlay(color,FX_PIXEL,FX_SIZE,fineLevels);
+ }
+'''
     assert 'float3 renderEffect(' in body, f"Missing renderEffect: {effect['id']}"
-    emit(f"apple/Resources/Effects/{effect['shader']}.metal", metal_header + metal_background + beams_common + spectrum_common + body + '''
+    emit(f"apple/Resources/Effects/{effect['shader']}.metal", metal_header + metal_background + beams_common + body + '''
 fragment float4 effectFragment(VertexOut in [[stage_in]],constant Uniforms& u [[buffer(0)]], constant float* spectrum [[buffer(1)]], device const uint* bgPixels [[buffer(2)]]) {
  float2 p=in.position.xy-u.resolution*0.5;
  float index=fract(atan2(p.y,p.x)/6.2831853+0.5)*32.0;
@@ -92,12 +99,11 @@ fragment float4 effectFragment(VertexOut in [[stage_in]],constant Uniforms& u [[
   float3 background=fxBackgroundColor(in.position.xy,u.resolution,imageSize,bgPixels);
   color=fxOverBackground(color,background);
  }
- if(u.motion.z>0.5 && FX_CENTER_SPECTRUM!=0) color=fxSpectrumOverlay(color,effectPixel,effectSize,spectrum[32+fxSpectrumIndex(effectPixel,effectSize)]);
- color=fxCyberBeams(color,in.position.xy,u.resolution,float2(bgPixels[0],bgPixels[1]),u.time,u.intensity,u.audio,u.motion,'''+beam_boost+''');
+''' + scene(spectrum_overlay,'in.position.xy','u.resolution','u.background') + ''' color=fxCyberBeams(color,in.position.xy,u.resolution,float2(bgPixels[0],bgPixels[1]),u.time,u.intensity,u.audio,u.motion,'''+beam_boost+''');
  return float4(color,1);
 }
 ''')
-    glsl = (native_background + beams_common + spectrum_common + body).replace('atan2(', 'atan(').replace('float2', 'vec2').replace('float3', 'vec3').replace('float4', 'vec4')
+    glsl = (native_background + beams_common + body).replace('atan2(', 'atan(').replace('float2', 'vec2').replace('float3', 'vec3').replace('float4', 'vec4')
     emit(f"android/app/src/main/shaders/{effect['id']}.frag", '''#version 450
 #define FX_PIXEL_Y_DOWN 0
 layout(push_constant) uniform Params { vec2 resolution; float time; float intensity; vec4 audio; vec4 motion; vec4 background; } u;
@@ -113,21 +119,26 @@ void main() {
   vec3 background=fxBackgroundColor(gl_FragCoord.xy,u.resolution,imageSize);
   color=fxOverBackground(color,background);
  }
- if(u.motion.z>0.5 && FX_CENTER_SPECTRUM!=0) color=fxSpectrumOverlay(color,effectPixel,effectSize,spectrum[32+fxSpectrumIndex(effectPixel,effectSize)]);
- color=fxCyberBeams(color,gl_FragCoord.xy,u.resolution,vec2(bgPixels[0],bgPixels[1]),u.time,u.intensity,u.audio,u.motion,'''+beam_boost+''');
+''' + scene(spectrum_overlay,'gl_FragCoord.xy','u.resolution','u.background',True) + ''' color=fxCyberBeams(color,gl_FragCoord.xy,u.resolution,vec2(bgPixels[0],bgPixels[1]),u.time,u.intensity,u.audio,u.motion,'''+beam_boost+''');
  outColor=vec4(color,1);
 }
 ''')
-    hlsl = hlsl_header + (native_background + beams_common + spectrum_common + body).replace('fract(', 'frac(').replace('mix(', 'lerp(') + '''
+    hlsl_overlay = scene(spectrum_overlay,'v.position.xy','resolution','background').replace('u.motion','motion')
+    hlsl = hlsl_header + (native_background + beams_common + body).replace('fract(', 'frac(').replace('mix(', 'lerp(') + '''
 float4 PSMain(VertexOut v) : SV_TARGET {
-''' + scene(layout,'v.position.xy','resolution','background') + ''' float3 color=renderEffect(effectPixel,effectSize,time,intensity,float4(0.0,0.0,0.0,0.0),float4(0.0,0.0,0.0,0.0));
+ float2 p=v.position.xy-resolution*0.5;
+ float index=frac(atan2(p.y,p.x)/6.2831853+0.5)*32.0;
+ int lo=int(floor(index));
+ float band=lerp(spectrum[lo],spectrum[(lo+1)%32],frac(index));
+ float4 ringMotion=motion;ringMotion.w=band;
+''' + scene(layout,'v.position.xy','resolution','background') + ''' float3 color=renderEffect(effectPixel,effectSize,time,intensity,audio,ringMotion);
 ''' + scene(visibility,'v.position.xy','resolution','background') + '''
  if(background.x>0.5) {
   float2 imageSize=float2(bgPixels[0],bgPixels[1]);
   float3 backdrop=fxBackgroundColor(v.position.xy,resolution,imageSize);
   color=fxOverBackground(color,backdrop);
  }
- color=fxCyberBeams(color,v.position.xy,resolution,float2(bgPixels[0],bgPixels[1]),time,intensity,float4(0.0,0.0,0.0,0.0),float4(0.0,0.0,0.0,0.0),'''+beam_boost+''');
+''' + hlsl_overlay.replace('mix(', 'lerp(').replace('fract(', 'frac(') + ''' color=fxCyberBeams(color,v.position.xy,resolution,float2(bgPixels[0],bgPixels[1]),time,intensity,audio,motion,'''+beam_boost+''');
  return float4(color,1);
 }
 '''

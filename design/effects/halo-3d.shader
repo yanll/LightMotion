@@ -30,7 +30,7 @@ float3 renderEffect(float2 pixel,float2 size,float time,float intensity,float4 a
     // harmonic lifts alternating quarters, so the contour undulates like an
     // unstable spinning top while remaining a closed loop around the player.
     float perspective=0.70;
-    if(abs(p.x)>0.52 || abs(p.y)>0.23) return float3(0.0,0.0,0.0);
+    if(abs(p.x)>0.90 || abs(p.y)>0.40) return float3(0.0,0.0,0.0);
     float t=time;
     float aa=0.75/m;
     float3 col=float3(0.0,0.0,0.0);
@@ -103,17 +103,20 @@ float3 renderEffect(float2 pixel,float2 size,float time,float intensity,float4 a
         float energy=intensity*(0.94+0.06*(0.5+0.5*sin(t*1.05)));
         // Match the life ring's scattered light in world space: it follows
         // the same perspective plane and remains narrow at the distant edge.
-        float scatterWidth=(0.001+(radialOffset<0.0?0.016:0.060)*pulse)*distanceScale;
+        float scatterWidth=(0.001+0.060*pulse)*distanceScale;
+        if(radialOffset<0.0) scatterWidth*=0.5;
         float scatterFade=1.0-smoothstep(0.20,0.28,abs(radialOffset));
         float scatteredGlow=exp(-d/max(scatterWidth,0.00001))*scatterFade*1.5*pow(pulse,1.15);
         col+=color*(core*1.65+filament*1.10+tightGlow*0.18)*energy*depthFade;
-        scatter+=color*scatteredGlow*energy*depthFade;
+        scatter+=color*scatteredGlow*energy*depthFade*smoothstep(0.06,0.13,r);
     }
 
-    col*=smoothstep(0.190,0.207,centerRadius);
+    float boundsFade=(1.0-smoothstep(0.76,0.90,abs(p.x)))
+                    *(1.0-smoothstep(0.30,0.40,abs(p.y)));
+    col*=smoothstep(0.190,0.207,centerRadius)*boundsFade;
     float scatterPeak=max(scatter.x,max(scatter.y,scatter.z));
     scatter*=0.65/(0.65+scatterPeak);
-    col+=scatter*smoothstep(0.190,0.220,centerRadius);
+    col+=scatter*boundsFade;
     float3 outputColor=pow(1.0-exp(-max(col,float3(0.0,0.0,0.0))),float3(0.4545,0.4545,0.4545));
     float2 pixelCell=floor(pixel);
     float noise=fxHash(pixelCell+float2(17.0,31.0))-fxHash(pixelCell+float2(113.0,71.0));

@@ -7,5 +7,6 @@ object EffectCatalog {
         EffectDefinition("breathing-ring", "生命光环", "三环交织旋转，散光随音乐收放", true),
         EffectDefinition("aurora", "极光流带", "让极光，在指尖缓缓流淌", false),
         EffectDefinition("halo-3d", "3D光环", "三环呈8字波浪起伏，像陀螺般倾转环绕人物，光束随音乐闪耀", true),
+        EffectDefinition("cyber", "赛博", "3D光环与五档随音乐变化的赛博舞台", true),
     )
 }

@@ -90,39 +90,6 @@ vec3 fxCyberBeams(vec3 color,vec2 pixel,vec2 size,vec2 imageSize,float time,floa
     light*=0.65+0.35*clamp(intensity/1.8,0.0,1.0);
     return 1.0-(1.0-color)*(1.0-light);
 }
-// Fine center waveform: 256 real FFT bands, rotated clockwise 270 degrees.
-// Frequency runs from bottom to top; the panel meter keeps its original layout.
-vec2 fxSpectrumPosition(vec2 pixel,vec2 size) {
-    vec2 p=(pixel-size*0.5)/min(size.x,size.y);
-    return vec2(-p.y,p.x);
-}
-int fxSpectrumIndex(vec2 pixel,vec2 size) {
-    return int(clamp(floor((fxSpectrumPosition(pixel,size).x+0.17)/0.34*256.0),0.0,255.0));
-}
-vec3 fxSpectrumOverlay(vec3 color,vec2 pixel,vec2 size,float level) {
-    float m=min(size.x,size.y);
-    vec2 p=fxSpectrumPosition(pixel,size);
-    if(abs(p.x)>0.17 || abs(p.y)>0.075) return color;
-    float coordinate=(p.x+0.17)/0.34*256.0;
-    float taper=pow(max(0.0,1.0-abs(fract(coordinate)-0.5)*2.0),0.6);
-    // Gentle frequency equalization, independent from the panel meter and ring scatter.
-    // Do not normalize each frame to its loudest bin: sustained bass must retain headroom.
-    float frequencyPosition=clamp(coordinate/256.0,0.0,1.0);
-    float equalizer=mix(0.62,0.78,smoothstep(0.17,0.55,frequencyPosition));
-    equalizer=mix(equalizer,0.92,smoothstep(0.65,0.90,frequencyPosition));
-    float signal=smoothstep(0.035,0.98,clamp(level,0.0,1.0)*equalizer*0.94);
-    float response=pow(signal,1.35);
-    float edge=1.0-smoothstep(0.145,0.17,abs(p.x));
-    float height=0.0004+0.072*response*(0.35+0.65*taper)*edge;
-    float vertical=abs(p.y)/max(height,0.0001);
-    float coverage=1.0-smoothstep(height-0.65/m,height+0.65/m,abs(p.y));
-    vec3 warm=mix(vec3(1.0,0.92,0.04),vec3(1.0,0.27,0.015),smoothstep(0.15,1.0,vertical));
-    vec3 cool=mix(vec3(0.88,1.0,0.03),vec3(0.12,0.85,0.38),smoothstep(0.12,1.0,vertical));
-    // Rotating the original overlay places warm peaks on the left, cool on the right.
-    vec3 waveform=p.y<0.0?warm:cool;
-    float alpha=coverage*(0.7+response*0.25);
-    return mix(color,waveform,alpha);
-}
 #define FX_CENTER_SPECTRUM 1
 float fxHash(vec2 p) {
     return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);
@@ -137,6 +104,43 @@ vec3 fxFinish(vec3 light) {
 vec3 fxShockwave(float r, float origin, float beat, vec3 color) {
     float radius=origin+(1.0-beat)*0.23;
     return color*exp(-abs(r-radius)/0.0024)*beat*beat*0.72;
+}
+
+// Fine waveform: 256 FFT bands, drawn as a continuous contour in the upper
+// part of the viewport. Frequency runs from bottom to top.
+vec2 fxSpectrumPosition(vec2 pixel,vec2 size) {
+    float centerY=size.y*(FX_PIXEL_Y_DOWN!=0?0.30:0.70);
+    vec2 p=(pixel-vec2(size.x*0.5,centerY))/min(size.x,size.y);
+    return vec2(FX_PIXEL_Y_DOWN!=0?-p.y:p.y,p.x);
+}
+int fxSpectrumIndex(vec2 pixel,vec2 size) {
+    return int(clamp(floor((fxSpectrumPosition(pixel,size).x+0.17)/0.34*256.0),0.0,255.0));
+}
+vec3 fxSpectrumOverlay(vec3 color,vec2 pixel,vec2 size,vec2 levels) {
+    float m=min(size.x,size.y);
+    vec2 p=fxSpectrumPosition(pixel,size);
+    if(abs(p.x)>0.17 || abs(p.y)>0.075) return color;
+    float coordinate=(p.x+0.17)/0.34*256.0;
+    float level=mix(levels.x,levels.y,fract(coordinate));
+    // Gentle frequency equalization, independent from the panel meter and ring scatter.
+    // Do not normalize each frame to its loudest bin: sustained bass must retain headroom.
+    float frequencyPosition=clamp(coordinate/256.0,0.0,1.0);
+    float equalizer=mix(0.62,0.78,smoothstep(0.17,0.55,frequencyPosition));
+    equalizer=mix(equalizer,0.92,smoothstep(0.65,0.90,frequencyPosition));
+    float signal=smoothstep(0.035,0.98,clamp(level,0.0,1.0)*equalizer*0.94);
+    float response=pow(signal,1.35);
+    float edge=1.0-smoothstep(0.145,0.17,abs(p.x));
+    float height=0.0004+0.072*response*edge;
+    float vertical=abs(p.y)/max(height,0.0001);
+    float coverage=1.0-smoothstep(height-0.65/m,height+0.65/m,abs(p.y));
+    // Use the same flowing rainbow and luminance balance as the three ring contours.
+    vec3 palette=fxPalette(frequencyPosition+0.04);
+    palette*=palette;
+    float luminance=dot(palette,vec3(0.2126,0.7152,0.0722));
+    palette*=0.72/max(luminance,0.001);
+    vec3 waveform=fxFinish(palette*(1.0-0.3*smoothstep(0.25,1.0,vertical)));
+    float alpha=coverage*(0.7+response*0.25);
+    return mix(color,waveform,alpha);
 }
 
 // Source-image coordinates keep the floating ring registered to the guitarist
@@ -171,7 +175,7 @@ vec3 renderEffect(vec2 pixel,vec2 size,float time,float intensity,vec4 audio,vec
     // harmonic lifts alternating quarters, so the contour undulates like an
     // unstable spinning top while remaining a closed loop around the player.
     float perspective=0.70;
-    if(abs(p.x)>0.52 || abs(p.y)>0.23) return vec3(0.0,0.0,0.0);
+    if(abs(p.x)>0.90 || abs(p.y)>0.40) return vec3(0.0,0.0,0.0);
     float t=time;
     float aa=0.75/m;
     vec3 col=vec3(0.0,0.0,0.0);
@@ -244,17 +248,20 @@ vec3 renderEffect(vec2 pixel,vec2 size,float time,float intensity,vec4 audio,vec
         float energy=intensity*(0.94+0.06*(0.5+0.5*sin(t*1.05)));
         // Match the life ring's scattered light in world space: it follows
         // the same perspective plane and remains narrow at the distant edge.
-        float scatterWidth=(0.001+(radialOffset<0.0?0.016:0.060)*pulse)*distanceScale;
+        float scatterWidth=(0.001+0.060*pulse)*distanceScale;
+        if(radialOffset<0.0) scatterWidth*=0.5;
         float scatterFade=1.0-smoothstep(0.20,0.28,abs(radialOffset));
         float scatteredGlow=exp(-d/max(scatterWidth,0.00001))*scatterFade*1.5*pow(pulse,1.15);
         col+=color*(core*1.65+filament*1.10+tightGlow*0.18)*energy*depthFade;
-        scatter+=color*scatteredGlow*energy*depthFade;
+        scatter+=color*scatteredGlow*energy*depthFade*smoothstep(0.06,0.13,r);
     }
 
-    col*=smoothstep(0.190,0.207,centerRadius);
+    float boundsFade=(1.0-smoothstep(0.76,0.90,abs(p.x)))
+                    *(1.0-smoothstep(0.30,0.40,abs(p.y)));
+    col*=smoothstep(0.190,0.207,centerRadius)*boundsFade;
     float scatterPeak=max(scatter.x,max(scatter.y,scatter.z));
     scatter*=0.65/(0.65+scatterPeak);
-    col+=scatter*smoothstep(0.190,0.220,centerRadius);
+    col+=scatter*boundsFade;
     vec3 outputColor=pow(1.0-exp(-max(col,vec3(0.0,0.0,0.0))),vec3(0.4545,0.4545,0.4545));
     vec2 pixelCell=floor(pixel);
     float noise=fxHash(pixelCell+vec2(17.0,31.0))-fxHash(pixelCell+vec2(113.0,71.0));
@@ -277,7 +284,11 @@ void main() {
   vec3 background=fxBackgroundColor(gl_FragCoord.xy,u.resolution,imageSize);
   color=fxOverBackground(color,background);
  }
- if(u.motion.z>0.5 && FX_CENTER_SPECTRUM!=0) color=fxSpectrumOverlay(color,effectPixel,effectSize,spectrum[32+fxSpectrumIndex(effectPixel,effectSize)]);
+ if(u.motion.z>0.5 && FX_CENTER_SPECTRUM!=0) {
+  int fineIndex=fxSpectrumIndex(gl_FragCoord.xy,u.resolution);
+  vec2 fineLevels=vec2(spectrum[32+fineIndex],spectrum[32+min(fineIndex+1,255)]);
+  color=fxSpectrumOverlay(color,gl_FragCoord.xy,u.resolution,fineLevels);
+ }
  color=fxCyberBeams(color,gl_FragCoord.xy,u.resolution,vec2(bgPixels[0],bgPixels[1]),u.time,u.intensity,u.audio,u.motion,1.0);
  outColor=vec4(color,1);
 }
