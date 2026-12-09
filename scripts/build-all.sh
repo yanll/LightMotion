@@ -49,10 +49,10 @@ step() {
  "$@" >"$log" 2>&1 || status=$?
  local took="$((SECONDS - start))s"
  case $status in
-  0) echo "完成（$took）"; SUMMARY+=("✓ $name  $took") ;;
-  77) echo '跳过'; SUMMARY+=("- $name  当前环境不可用，见 build/logs/$name.log") ;;
-  *) echo "失败（退出码 $status）"; tail -n 15 "$log" | sed 's/^/    /'
-     SUMMARY+=("✗ $name  见 build/logs/$name.log"); FAILED=1 ;;
+  0) echo "完成（${took}）"; SUMMARY+=("✓ ${name}  ${took}") ;;
+  77) echo '跳过'; SUMMARY+=("- ${name}  当前环境不可用，见 build/logs/${name}.log") ;;
+  *) echo "失败（退出码 ${status}）"; tail -n 15 "$log" | sed 's/^/    /'
+     SUMMARY+=("✗ ${name}  见 build/logs/${name}.log"); FAILED=1 ;;
  esac
 }
 wants() { case " ${TARGETS[*]} " in *" $1 "*) return 0 ;; esac; return 1; }
