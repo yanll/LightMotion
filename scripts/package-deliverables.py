@@ -176,7 +176,7 @@ def main():
     for relative in (
         'README.md', 'docs/ARCHITECTURE.md', 'docs/RELEASE.md',
         'design/effects/特效需求.md', 'design/effects/信号采集说明.md',
-        'design/effects/breathing-ring.shader', 'design/effects/halo-3d.shader', 'design/effects/cyber.shader',
+        'design/effects/breathing-ring.shader', 'design/effects/halo-3d.shader', 'design/effects/catalog.json',
     ):
         target = out/'文档'/relative
         target.parent.mkdir(parents=True, exist_ok=True)

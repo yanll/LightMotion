@@ -108,7 +108,6 @@ vec3 fxCyberBeams(vec3 color,vec2 pixel,vec2 size,vec2 imageSize,float time,floa
     light*=0.65+0.35*clamp(intensity/1.8,0.0,1.0);
     return 1.0-(1.0-color)*(1.0-light);
 }
-#define FX_CENTER_SPECTRUM 1
 float fxHash(vec2 p) {
     return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);
 }
@@ -117,11 +116,6 @@ vec3 fxPalette(float phase) {
 }
 vec3 fxFinish(vec3 light) {
     return pow(1.0-exp(-max(light,vec3(0.0,0.0,0.0))),vec3(0.4545,0.4545,0.4545));
-}
-// A local expanding impulse, driven by a detected onset rather than random time.
-vec3 fxShockwave(float r, float origin, float beat, vec3 color) {
-    float radius=origin+(1.0-beat)*0.23;
-    return color*exp(-abs(r-radius)/0.0024)*beat*beat*0.72;
 }
 
 // Fine waveform: 256 FFT bands, drawn as a continuous contour in the upper
@@ -318,12 +312,11 @@ void main() {
   color=fxOverBackground(color,background);
  }
 
- if(u.motion.z>0.5 && FX_CENTER_SPECTRUM!=0) {
+ if(u.motion.z>0.5) {
   int fineIndex=fxSpectrumIndex(scenePixel,sceneSize);
   vec2 fineLevels=vec2(spectrum[32+fineIndex],spectrum[32+min(fineIndex+1,255)]);
   color=fxSpectrumOverlay(color,scenePixel,sceneSize,fineLevels);
  }
  color=fxCyberBeams(color,scenePixel,sceneSize,vec2(bgPixels[0],bgPixels[1]),u.time,u.intensity,u.audio,u.motion,1.0);
-
  outColor=vec4(color,1);
 }

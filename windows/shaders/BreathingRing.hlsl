@@ -111,7 +111,6 @@ float3 fxCyberBeams(float3 color,float2 pixel,float2 size,float2 imageSize,float
     light*=0.65+0.35*clamp(intensity/1.8,0.0,1.0);
     return 1.0-(1.0-color)*(1.0-light);
 }
-#define FX_CENTER_SPECTRUM 1
 float fxHash(float2 p) {
     return frac(sin(dot(p,float2(127.1,311.7)))*43758.5453);
 }
@@ -120,11 +119,6 @@ float3 fxPalette(float phase) {
 }
 float3 fxFinish(float3 light) {
     return pow(1.0-exp(-max(light,float3(0.0,0.0,0.0))),float3(0.4545,0.4545,0.4545));
-}
-// A local expanding impulse, driven by a detected onset rather than random time.
-float3 fxShockwave(float r, float origin, float beat, float3 color) {
-    float radius=origin+(1.0-beat)*0.23;
-    return color*exp(-abs(r-radius)/0.0024)*beat*beat*0.72;
 }
 
 // Fine waveform: 256 FFT bands, drawn as a continuous contour in the upper
@@ -235,14 +229,9 @@ float3 renderEffect(float2 pixel, float2 size, float time, float intensity, floa
 }
 
 float4 PSMain(VertexOut v) : SV_TARGET {
- float2 p=v.position.xy-resolution*0.5;
- float index=frac(atan2(p.y,p.x)/6.2831853+0.5)*32.0;
- int lo=int(floor(index));
- float band=lerp(spectrum[lo],spectrum[(lo+1)%32],frac(index));
- float4 ringMotion=motion;ringMotion.w=band;
  float2 effectPixel=v.position.xy;
  float2 effectSize=resolution;
- float3 color=renderEffect(effectPixel,effectSize,time,intensity,audio,ringMotion);
+ float3 color=renderEffect(effectPixel,effectSize,time,intensity,audio,motion);
 
  if(background.x>0.5) {
   float2 imageSize=float2(bgPixels[0],bgPixels[1]);
@@ -250,12 +239,11 @@ float4 PSMain(VertexOut v) : SV_TARGET {
   color=fxOverBackground(color,background);
  }
 
- if(motion.z>0.5 && FX_CENTER_SPECTRUM!=0) {
+ if(motion.z>0.5) {
   int fineIndex=fxSpectrumIndex(v.position.xy,resolution);
   float2 fineLevels=float2(spectrum[32+fineIndex],spectrum[32+min(fineIndex+1,255)]);
   color=fxSpectrumOverlay(color,v.position.xy,resolution,fineLevels);
  }
  color=fxCyberBeams(color,v.position.xy,resolution,float2(bgPixels[0],bgPixels[1]),time,intensity,audio,motion,0.0);
-
  return float4(color,1);
 }

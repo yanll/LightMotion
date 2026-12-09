@@ -71,7 +71,6 @@ final class EffectRenderer: NSObject, MTKViewDelegate {
     private var audioReleaseSpeed = SIMD4<Float>(repeating: 3)
     private var ringDynamics = [RingLightDynamics](repeating: RingLightDynamics(), count: 4)
     private var audioBeat: Float = 0
-    private var audioDrive: Float = 0
     private var spectrum = [Float](repeating: 0, count: 288)
     var running = true { didSet { lastTick = CACurrentMediaTime() } }
 
@@ -119,7 +118,7 @@ final class EffectRenderer: NSObject, MTKViewDelegate {
             case .success(let pipeline):
                 self.pipeline = pipeline
                 self.effect = effect
-                if effect.id == "cyber" { self.backgroundEnabled = true }
+                if effect.restylesBackground { self.backgroundEnabled = true }
                 self.audioReleaseSpeed = SIMD4(repeating: 3)
                 for i in self.ringDynamics.indices { self.ringDynamics[i] = RingLightDynamics() }
                 self.elapsed = 0
@@ -149,8 +148,8 @@ final class EffectRenderer: NSObject, MTKViewDelegate {
         var params = RenderUniforms(resolution: SIMD2(Float(drawable.texture.width), Float(drawable.texture.height)), time: elapsed, intensity: intensity)
         params.background.x = backgroundEnabled ? 1 : 0
         params.audio = audioLevels
-        params.motion = SIMD4(audioBeat, audioDrive, audioEnabled ? 1 : 0, 0)
-        encoder.setFragmentBuffer(currentBackground(), offset: 0, index: 2)
+        params.motion = SIMD4(audioBeat, 0, audioEnabled ? 1 : 0, 0)
+        encoder.setFragmentBuffer(backgroundPixels, offset: 0, index: 2)
         encoder.setRenderPipelineState(pipeline)
         encoder.setFragmentBytes(&params, length: MemoryLayout<RenderUniforms>.stride, index: 0)
         spectrum.withUnsafeBytes { encoder.setFragmentBytes($0.baseAddress!, length: $0.count, index: 1) }
@@ -172,40 +171,18 @@ final class EffectRenderer: NSObject, MTKViewDelegate {
         }
         guard running else { return }
         let stale = ProcessInfo.processInfo.systemUptime - audioFeatures.timestamp > 0.25
-        let source = effect.ringAudio ? audioFeatures.rawLevels : audioFeatures.levels
         for i in 0..<4 {
-            if effect.ringAudio {
-                let target = ringDynamics[i].target(level: stale ? 0 : source[i], sensitivity: audioSensitivity, delta: delta)
-                audioLevels[i] = RingLightResponse.follow(audioLevels[i], target: target, delta: delta, releaseSpeed: &audioReleaseSpeed[i])
-            } else {
-                let target = stale ? 0 : min(1.35, source[i] * audioSensitivity)
-                audioReleaseSpeed[i] = 3
-                audioLevels[i] += (target - audioLevels[i]) * (1 - exp(-delta / 0.028))
-            }
+            let target = ringDynamics[i].target(level: stale ? 0 : audioFeatures.rawLevels[i], sensitivity: audioSensitivity, delta: delta)
+            audioLevels[i] = RingLightResponse.follow(audioLevels[i], target: target, delta: delta, releaseSpeed: &audioReleaseSpeed[i])
         }
-        let beat = effect.ringAudio
-            ? RingLightDynamics.gain(audioFeatures.beat, sensitivity: audioSensitivity)
-            : min(1, audioFeatures.beat * audioSensitivity)
-        audioBeat = stale ? audioBeat * exp(-delta / 0.13) : beat
-        for i in 0..<32 {
-            if effect.ringAudio {
-                spectrum[i] = stale ? 0 : audioFeatures.spectrum[i]
-            } else {
-                let target = stale ? 0 : min(1.25, audioFeatures.spectrum[i] * audioSensitivity)
-                spectrum[i] += (target - spectrum[i]) * (1 - exp(-delta / 0.028))
-            }
-        }
+        audioBeat = stale ? audioBeat * exp(-delta / 0.13) : RingLightDynamics.gain(audioFeatures.beat, sensitivity: audioSensitivity)
+        for i in 0..<32 { spectrum[i] = stale ? 0 : audioFeatures.spectrum[i] }
         for i in 0..<256 {
             let target = stale ? 0 : RingLightDynamics.gain(audioFeatures.detailedSpectrum[i], sensitivity: audioSensitivity)
             let index = 32+i
             let tau: Float = target > spectrum[index] ? 0.008 : 0.045
             spectrum[index] += (target-spectrum[index])*(1-exp(-delta/tau))
         }
-        audioDrive += delta * (audioLevels.x * 1.5 + audioLevels.y * 2 + audioBeat * 1.4)
-    }
-
-    private func currentBackground() -> MTLBuffer {
-        backgroundPixels
     }
 
     #if os(macOS)
@@ -223,8 +200,8 @@ final class EffectRenderer: NSObject, MTKViewDelegate {
         var u = RenderUniforms(resolution: SIMD2(Float(width),Float(height)), time: time, intensity: intensity)
         u.background.x = backgroundEnabled ? 1 : 0
         u.audio = audioLevels
-        u.motion = SIMD4(audioBeat, audioDrive, audioEnabled ? 1 : 0, 0)
-        encoder.setFragmentBuffer(currentBackground(), offset: 0, index: 2)
+        u.motion = SIMD4(audioBeat, 0, audioEnabled ? 1 : 0, 0)
+        encoder.setFragmentBuffer(backgroundPixels, offset: 0, index: 2)
         encoder.setRenderPipelineState(pipeline)
         encoder.setFragmentBytes(&u, length: MemoryLayout<RenderUniforms>.stride,index: 0)
         spectrum.withUnsafeBytes { encoder.setFragmentBytes($0.baseAddress!, length: $0.count, index: 1) }

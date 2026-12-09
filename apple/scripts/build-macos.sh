@@ -13,12 +13,11 @@ done
 cp "$BUILD/Luma-arm64" "$APP/Contents/MacOS/Luma"
 cp "$BASE/macOS/Info.plist" "$APP/Contents/Info.plist"
 cp "$BASE/Resources/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
+# Recreate resource folders so files removed from the source tree never linger in the bundle.
+rm -rf "$APP/Contents/Resources/Effects" "$APP/Contents/Resources/Background"
 mkdir -p "$APP/Contents/Resources/Effects" "$APP/Contents/Resources/Background"
-rm -f "$APP/Contents/Resources/Background/cyber-"*.rgba
 cp "$BASE/Resources/Background/"*.rgba "$APP/Contents/Resources/Background/"
-rm -f "$APP/Contents/Resources/Effects/"*.metal
 cp "$BASE/Resources/Effects/"*.metal "$APP/Contents/Resources/Effects/"
-rm -f "$APP/Contents/Resources/Orb.metal"
 codesign --force --sign - "$APP"
 # Refresh the bundle root timestamp for Finder and archive consumers.
 touch "$APP"

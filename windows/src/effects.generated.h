@@ -2,7 +2,7 @@
 #pragma once
 #include <array>
 #include <cstddef>
-struct EffectDefinition { const char* id; const wchar_t* name; const wchar_t* description; const char* source; size_t sourceSize; };
+struct EffectDefinition { const char* id; const wchar_t* name; const wchar_t* description; const char* source; size_t sourceSize; bool restylesBackground; };
 static const char kEffectSource0[] = R"LUMA(#define FX_PIXEL_Y_DOWN 1
 cbuffer Params : register(b0) { float2 resolution; float time; float intensity; float4 audio; float4 motion; float4 background; };
 StructuredBuffer<uint> bgPixels : register(t0);
@@ -116,7 +116,6 @@ float3 fxCyberBeams(float3 color,float2 pixel,float2 size,float2 imageSize,float
     light*=0.65+0.35*clamp(intensity/1.8,0.0,1.0);
     return 1.0-(1.0-color)*(1.0-light);
 }
-#define FX_CENTER_SPECTRUM 1
 float fxHash(float2 p) {
     return frac(sin(dot(p,float2(127.1,311.7)))*43758.5453);
 }
@@ -125,11 +124,6 @@ float3 fxPalette(float phase) {
 }
 float3 fxFinish(float3 light) {
     return pow(1.0-exp(-max(light,float3(0.0,0.0,0.0))),float3(0.4545,0.4545,0.4545));
-}
-// A local expanding impulse, driven by a detected onset rather than random time.
-float3 fxShockwave(float r, float origin, float beat, float3 color) {
-    float radius=origin+(1.0-beat)*0.23;
-    return color*exp(-abs(r-radius)/0.0024)*beat*beat*0.72;
 }
 
 // Fine waveform: 256 FFT bands, drawn as a continuous contour in the upper
@@ -240,14 +234,9 @@ float3 renderEffect(float2 pixel, float2 size, float time, float intensity, floa
 }
 
 float4 PSMain(VertexOut v) : SV_TARGET {
- float2 p=v.position.xy-resolution*0.5;
- float index=frac(atan2(p.y,p.x)/6.2831853+0.5)*32.0;
- int lo=int(floor(index));
- float band=lerp(spectrum[lo],spectrum[(lo+1)%32],frac(index));
- float4 ringMotion=motion;ringMotion.w=band;
  float2 effectPixel=v.position.xy;
  float2 effectSize=resolution;
- float3 color=renderEffect(effectPixel,effectSize,time,intensity,audio,ringMotion);
+ float3 color=renderEffect(effectPixel,effectSize,time,intensity,audio,motion);
 
  if(background.x>0.5) {
   float2 imageSize=float2(bgPixels[0],bgPixels[1]);
@@ -255,13 +244,12 @@ float4 PSMain(VertexOut v) : SV_TARGET {
   color=fxOverBackground(color,background);
  }
 
- if(motion.z>0.5 && FX_CENTER_SPECTRUM!=0) {
+ if(motion.z>0.5) {
   int fineIndex=fxSpectrumIndex(v.position.xy,resolution);
   float2 fineLevels=float2(spectrum[32+fineIndex],spectrum[32+min(fineIndex+1,255)]);
   color=fxSpectrumOverlay(color,v.position.xy,resolution,fineLevels);
  }
  color=fxCyberBeams(color,v.position.xy,resolution,float2(bgPixels[0],bgPixels[1]),time,intensity,audio,motion,0.0);
-
  return float4(color,1);
 }
 )LUMA";
@@ -378,7 +366,6 @@ float3 fxCyberBeams(float3 color,float2 pixel,float2 size,float2 imageSize,float
     light*=0.65+0.35*clamp(intensity/1.8,0.0,1.0);
     return 1.0-(1.0-color)*(1.0-light);
 }
-#define FX_CENTER_SPECTRUM 1
 float fxHash(float2 p) {
     return frac(sin(dot(p,float2(127.1,311.7)))*43758.5453);
 }
@@ -387,11 +374,6 @@ float3 fxPalette(float phase) {
 }
 float3 fxFinish(float3 light) {
     return pow(1.0-exp(-max(light,float3(0.0,0.0,0.0))),float3(0.4545,0.4545,0.4545));
-}
-// A local expanding impulse, driven by a detected onset rather than random time.
-float3 fxShockwave(float r, float origin, float beat, float3 color) {
-    float radius=origin+(1.0-beat)*0.23;
-    return color*exp(-abs(r-radius)/0.0024)*beat*beat*0.72;
 }
 
 // Fine waveform: 256 FFT bands, drawn as a continuous contour in the upper
@@ -559,17 +541,12 @@ float3 renderEffect(float2 pixel,float2 size,float time,float intensity,float4 a
 }
 
 float4 PSMain(VertexOut v) : SV_TARGET {
- float2 p=v.position.xy-resolution*0.5;
- float index=frac(atan2(p.y,p.x)/6.2831853+0.5)*32.0;
- int lo=int(floor(index));
- float band=lerp(spectrum[lo],spectrum[(lo+1)%32],frac(index));
- float4 ringMotion=motion;ringMotion.w=band;
  float2 effectPixel=v.position.xy;
  float2 effectSize=resolution;
  effectPixel=fxHalo3DPosition(v.position.xy,resolution,float2(bgPixels[0],bgPixels[1]));
  float haloSize=max(resolution.x/float(bgPixels[0]),resolution.y/float(bgPixels[1]))*float(bgPixels[1]);
  effectSize=float2(haloSize,haloSize);
- float3 color=renderEffect(effectPixel,effectSize,time,intensity,audio,ringMotion);
+ float3 color=renderEffect(effectPixel,effectSize,time,intensity,audio,motion);
  color*=fxHalo3DVisibility(v.position.xy,resolution,float2(bgPixels[0],bgPixels[1]),background.x);
 
  if(background.x>0.5) {
@@ -578,13 +555,12 @@ float4 PSMain(VertexOut v) : SV_TARGET {
   color=fxOverBackground(color,background);
  }
 
- if(motion.z>0.5 && FX_CENTER_SPECTRUM!=0) {
+ if(motion.z>0.5) {
   int fineIndex=fxSpectrumIndex(v.position.xy,resolution);
   float2 fineLevels=float2(spectrum[32+fineIndex],spectrum[32+min(fineIndex+1,255)]);
   color=fxSpectrumOverlay(color,v.position.xy,resolution,fineLevels);
  }
  color=fxCyberBeams(color,v.position.xy,resolution,float2(bgPixels[0],bgPixels[1]),time,intensity,audio,motion,1.0);
-
  return float4(color,1);
 }
 )LUMA";
@@ -701,7 +677,6 @@ float3 fxCyberBeams(float3 color,float2 pixel,float2 size,float2 imageSize,float
     light*=0.65+0.35*clamp(intensity/1.8,0.0,1.0);
     return 1.0-(1.0-color)*(1.0-light);
 }
-#define FX_CENTER_SPECTRUM 1
 float fxHash(float2 p) {
     return frac(sin(dot(p,float2(127.1,311.7)))*43758.5453);
 }
@@ -710,11 +685,6 @@ float3 fxPalette(float phase) {
 }
 float3 fxFinish(float3 light) {
     return pow(1.0-exp(-max(light,float3(0.0,0.0,0.0))),float3(0.4545,0.4545,0.4545));
-}
-// A local expanding impulse, driven by a detected onset rather than random time.
-float3 fxShockwave(float r, float origin, float beat, float3 color) {
-    float radius=origin+(1.0-beat)*0.23;
-    return color*exp(-abs(r-radius)/0.0024)*beat*beat*0.72;
 }
 
 // Fine waveform: 256 FFT bands, drawn as a continuous contour in the upper
@@ -882,17 +852,12 @@ float3 renderEffect(float2 pixel,float2 size,float time,float intensity,float4 a
 }
 
 float4 PSMain(VertexOut v) : SV_TARGET {
- float2 p=v.position.xy-resolution*0.5;
- float index=frac(atan2(p.y,p.x)/6.2831853+0.5)*32.0;
- int lo=int(floor(index));
- float band=lerp(spectrum[lo],spectrum[(lo+1)%32],frac(index));
- float4 ringMotion=motion;ringMotion.w=band;
  float2 effectPixel=v.position.xy;
  float2 effectSize=resolution;
  effectPixel=fxHalo3DPosition(v.position.xy,resolution,float2(bgPixels[0],bgPixels[1]));
  float haloSize=max(resolution.x/float(bgPixels[0]),resolution.y/float(bgPixels[1]))*float(bgPixels[1]);
  effectSize=float2(haloSize,haloSize);
- float3 color=renderEffect(effectPixel,effectSize,time,intensity,audio,ringMotion);
+ float3 color=renderEffect(effectPixel,effectSize,time,intensity,audio,motion);
  color*=fxHalo3DVisibility(v.position.xy,resolution,float2(bgPixels[0],bgPixels[1]),background.x);
 
  if(background.x>0.5) {
@@ -905,18 +870,17 @@ float4 PSMain(VertexOut v) : SV_TARGET {
   color=fxOverBackground(color,background);
  }
 
- if(motion.z>0.5 && FX_CENTER_SPECTRUM!=0) {
+ if(motion.z>0.5) {
   int fineIndex=fxSpectrumIndex(v.position.xy,resolution);
   float2 fineLevels=float2(spectrum[32+fineIndex],spectrum[32+min(fineIndex+1,255)]);
   color=fxSpectrumOverlay(color,v.position.xy,resolution,fineLevels);
  }
  color=fxCyberBeams(color,v.position.xy,resolution,float2(bgPixels[0],bgPixels[1]),time,intensity,audio,motion,1.0);
-
  return float4(color,1);
 }
 )LUMA";
 static const std::array<EffectDefinition, 3> kEffects = {{
-    {"breathing-ring", L"生命光环", L"三环交织旋转，散光随音乐收放", kEffectSource0, sizeof(kEffectSource0)-1},
-    {"halo-3d", L"赛博光环", L"三环呈8字波浪起伏，像陀螺般倾转环绕人物，光束随音乐闪耀", kEffectSource1, sizeof(kEffectSource1)-1},
-    {"cyber", L"赛博", L"赛博光环与五档随音乐变化的赛博舞台", kEffectSource2, sizeof(kEffectSource2)-1},
+    {"breathing-ring", L"生命光环", L"三环交织旋转，散光随音乐收放", kEffectSource0, sizeof(kEffectSource0)-1, false},
+    {"halo-3d", L"赛博光环", L"三环呈8字波浪起伏，像陀螺般倾转环绕人物，光束随音乐闪耀", kEffectSource1, sizeof(kEffectSource1)-1, false},
+    {"cyber", L"赛博", L"赛博光环与随音乐变换画风的赛博舞台", kEffectSource2, sizeof(kEffectSource2)-1, true},
 }};

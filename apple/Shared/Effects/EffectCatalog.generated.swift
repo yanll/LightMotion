@@ -6,10 +6,11 @@ struct EffectDefinition: Identifiable, Equatable {
     let name: String
     let description: String
     let shader: String
-    let ringAudio: Bool
+    /// The effect's look is the audio-restyled photograph, so selecting it turns the background on.
+    let restylesBackground: Bool
     static let all: [EffectDefinition] = [
-        EffectDefinition(id: "breathing-ring", name: "生命光环", description: "三环交织旋转，散光随音乐收放", shader: "BreathingRing", ringAudio: true),
-        EffectDefinition(id: "halo-3d", name: "赛博光环", description: "三环呈8字波浪起伏，像陀螺般倾转环绕人物，光束随音乐闪耀", shader: "Halo3D", ringAudio: true),
-        EffectDefinition(id: "cyber", name: "赛博", description: "赛博光环与五档随音乐变化的赛博舞台", shader: "Cyber", ringAudio: true),
+        EffectDefinition(id: "breathing-ring", name: "生命光环", description: "三环交织旋转，散光随音乐收放", shader: "BreathingRing", restylesBackground: false),
+        EffectDefinition(id: "halo-3d", name: "赛博光环", description: "三环呈8字波浪起伏，像陀螺般倾转环绕人物，光束随音乐闪耀", shader: "Halo3D", restylesBackground: false),
+        EffectDefinition(id: "cyber", name: "赛博", description: "赛博光环与随音乐变换画风的赛博舞台", shader: "Cyber", restylesBackground: true),
     ]
 }

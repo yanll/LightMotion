@@ -37,7 +37,6 @@ class VulkanSurfaceRenderer(
     private val audioReleaseSpeed = FloatArray(4) { 3f }
     private var ringDynamics = Array(4) { RingLightDynamics() }
     private var audioBeat = 0f
-    private var audioDrive = 0f
     private val spectrum = FloatArray(288)
     var audioSensitivity = 1.5f
         private set
@@ -67,7 +66,7 @@ class VulkanSurfaceRenderer(
         require(index in EffectCatalog.all.indices)
         if (index == effectIndex) return
         effectIndex = index; elapsed = 0.0; lastFrame = 0
-        if (EffectCatalog.all[index].id == "cyber") backgroundEnabled = true
+        if (EffectCatalog.all[index].restylesBackground) backgroundEnabled = true
         audioReleaseSpeed.fill(3f)
         ringDynamics = Array(4) { RingLightDynamics() }
         redraw()
@@ -81,7 +80,7 @@ class VulkanSurfaceRenderer(
         redraw()
     }
     fun submitAudio(features: AudioFeatures) { latestFeatures = features }
-    fun clearAudio() { latestFeatures = AudioFeatures.silent; spectrum.fill(0f); audioLevels.fill(0f); audioReleaseSpeed.fill(3f); ringDynamics = Array(4) { RingLightDynamics() }; audioBeat = 0f; audioDrive = 0f; redraw() }
+    fun clearAudio() { latestFeatures = AudioFeatures.silent; spectrum.fill(0f); audioLevels.fill(0f); audioReleaseSpeed.fill(3f); ringDynamics = Array(4) { RingLightDynamics() }; audioBeat = 0f; redraw() }
     fun setActive(value: Boolean) { active = value; lastFrame = 0; schedule() }
     fun close() {
         if (closed) return
@@ -105,7 +104,7 @@ class VulkanSurfaceRenderer(
         val currentSpectrum = spectrum.copyOf()
         val showBackground = backgroundEnabled
         val audio = audioLevels.copyOf()
-        val motion = floatArrayOf(audioBeat, audioDrive, if (audioEnabled) 1f else 0f, 0f)
+        val motion = floatArrayOf(audioBeat, 0f, if (audioEnabled) 1f else 0f, 0f)
         handler.post {
             try {
                 if (handle != 0L && !VulkanBridge.nativeDraw(handle, time, light, selected, audio, motion, showBackground, currentSpectrum)) reportError("Vulkan 渲染中断")
@@ -125,29 +124,20 @@ class VulkanSurfaceRenderer(
         lastFrame = frameTimeNanos; redraw(); schedule()
     }
     private fun updateAudio(delta: Float, now: Long) {
-        if (!audioEnabled) { spectrum.fill(0f); audioLevels.fill(0f); audioReleaseSpeed.fill(3f); audioBeat = 0f; audioDrive = 0f; return }
-        val nowSeconds = now / 1e9
-        val stale = latestFeatures.timestamp == 0.0 || nowSeconds-latestFeatures.timestamp > 0.25
-        val isRing = EffectCatalog.all[effectIndex].ringAudio
-        val source = if (isRing) latestFeatures.rawLevels else latestFeatures.levels
+        if (!audioEnabled) { spectrum.fill(0f); audioLevels.fill(0f); audioReleaseSpeed.fill(3f); audioBeat = 0f; return }
+        val stale = latestFeatures.timestamp == 0.0 || now/1e9-latestFeatures.timestamp > 0.25
         for (i in 0..3) {
-            val target = if (isRing) ringDynamics[i].target(if (stale) 0f else source[i],audioSensitivity,delta)
-                         else if (stale) 0f else (source[i]*audioSensitivity).coerceAtMost(1.35f)
-            if (isRing) {
-                if (target >= audioLevels[i]) {
-                    audioReleaseSpeed[i] = 3f
-                    val strength = (target/1.35f).coerceIn(0f,1f)
-                    val attack = 0.016f-0.008f*strength
-                    audioLevels[i] += (target-audioLevels[i])*(1f-exp(-delta/attack))
-                } else {
-                    // Match Apple: release speed grows linearly, with an exact constant-acceleration step.
-                    val step = audioReleaseSpeed[i]*delta+0.5f*45f*delta*delta
-                    audioReleaseSpeed[i] += 45f*delta
-                    audioLevels[i] = maxOf(target,audioLevels[i]-step)
-                }
-            } else {
+            val target = ringDynamics[i].target(if (stale) 0f else latestFeatures.rawLevels[i],audioSensitivity,delta)
+            if (target >= audioLevels[i]) {
                 audioReleaseSpeed[i] = 3f
-                audioLevels[i] += (target-audioLevels[i])*(1f-exp(-delta/0.028f))
+                val strength = (target/1.35f).coerceIn(0f,1f)
+                val attack = 0.016f-0.008f*strength
+                audioLevels[i] += (target-audioLevels[i])*(1f-exp(-delta/attack))
+            } else {
+                // Match Apple: release speed grows linearly, with an exact constant-acceleration step.
+                val step = audioReleaseSpeed[i]*delta+0.5f*45f*delta*delta
+                audioReleaseSpeed[i] += 45f*delta
+                audioLevels[i] = maxOf(target,audioLevels[i]-step)
             }
         }
         for (i in 0 until 32) spectrum[i] = if (stale) 0f else latestFeatures.spectrum[i]
@@ -157,10 +147,7 @@ class VulkanSurfaceRenderer(
             val tau = if (target > spectrum[index]) 0.008f else 0.045f
             spectrum[index] += (target-spectrum[index])*(1f-exp(-delta/tau))
         }
-        val targetBeat = if (isRing) RingLightDynamics.gain(latestFeatures.beat,audioSensitivity)
-                         else (latestFeatures.beat*audioSensitivity).coerceAtMost(1f)
-        audioBeat = if (stale) audioBeat*exp(-delta/0.13f) else targetBeat
-        audioDrive += delta*(audioLevels[0]*1.5f+audioLevels[1]*2f+audioBeat*1.4f)
+        audioBeat = if (stale) audioBeat*exp(-delta/0.13f) else RingLightDynamics.gain(latestFeatures.beat,audioSensitivity)
     }
     override fun surfaceCreated(holder: SurfaceHolder) {
         if (closed) return

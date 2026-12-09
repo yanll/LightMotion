@@ -9,7 +9,6 @@
 #include <algorithm>
 #include <string>
 #include <cwchar>
-#include <cstring>
 #include "rendering/D3D12Renderer.h"
 #include "effects.generated.h"
 
@@ -50,7 +49,7 @@ static void drawAudioButton(const DRAWITEMSTRUCT* item){
 
 static void selectEffect(size_t index){
     try { if(renderer)renderer->selectEffect(index);selectedEffect=index;elapsed=0;dirty=true;
-        if(std::strcmp(kEffects[index].id,"cyber")==0)backgroundEnabled=true;
+        if(kEffects[index].restylesBackground)backgroundEnabled=true;
         SendMessageW(backgroundCheckbox,BM_SETCHECK,backgroundEnabled?BST_CHECKED:BST_UNCHECKED,0);
     }
     catch(const std::exception& error){if(effectPicker)SendMessageW(effectPicker,CB_SETCURSEL,selectedEffect,0);MessageBoxA(mainWindow,error.what(),"Effect error",MB_ICONERROR);}

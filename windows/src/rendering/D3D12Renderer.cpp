@@ -35,7 +35,7 @@ struct D3D12Renderer::Impl {
     UINT stride=0,width=1,height=1;
     std::array<float,4> audioLevels{},releaseSpeed{3,3,3,3},average{},peak{0.06f,0.06f,0.06f,0.06f};
     std::array<float,288> spectrum{};
-    float beat=0,drive=0;
+    float beat=0;
     void resetAudio(){audioLevels={};releaseSpeed={3,3,3,3};average={};peak={0.06f,0.06f,0.06f,0.06f};spectrum={};beat=0;}
     void updateAudio(bool enabled,float sensitivity,const AudioFeatures& source,float dt){
         if(!enabled){resetAudio();return;}
@@ -57,7 +57,6 @@ struct D3D12Renderer::Impl {
             float tau=target>spectrum[32+i]?0.008f:0.045f;
             spectrum[32+i]+=(target-spectrum[32+i])*(1-std::exp(-dt/tau));
         }
-        drive+=dt*(audioLevels[0]*1.5f+audioLevels[1]*2+beat*1.4f);
     }
     void wait(UINT64 value) {
         if(value && fence->GetCompletedValue()<value){check(fence->SetEventOnCompletion(value,fenceEvent),"Fence event");WaitForSingleObject(fenceEvent,INFINITE);}
@@ -135,7 +134,7 @@ public:
         updateAudio(audioEnabled,sensitivity,features,dt);
         std::memcpy(f.spectrumData,spectrum.data(),sizeof(float)*spectrum.size());
         check(f.allocator->Reset(),"Reset allocator");check(commands->Reset(f.allocator.Get(),pipeline.Get()),"Reset commands");commands->SetGraphicsRootSignature(root.Get());
-        float params[]={float(width),float(height),time,intensity,audioLevels[0],audioLevels[1],audioLevels[2],audioLevels[3],beat,drive,audioEnabled?1.0f:0.0f,0,backgroundEnabled?1.0f:0.0f,0,0,0};commands->SetGraphicsRoot32BitConstants(0,16,params,0);
+        float params[]={float(width),float(height),time,intensity,audioLevels[0],audioLevels[1],audioLevels[2],audioLevels[3],beat,0,audioEnabled?1.0f:0.0f,0,backgroundEnabled?1.0f:0.0f,0,0,0};commands->SetGraphicsRoot32BitConstants(0,16,params,0);
         commands->SetGraphicsRootShaderResourceView(1,backgroundPixels->GetGPUVirtualAddress());
         commands->SetGraphicsRootShaderResourceView(2,f.spectrum->GetGPUVirtualAddress());
         D3D12_VIEWPORT vp{0,0,float(width),float(height),0,1};D3D12_RECT scissor{0,0,LONG(width),LONG(height)};commands->RSSetViewports(1,&vp);commands->RSSetScissorRects(1,&scissor);

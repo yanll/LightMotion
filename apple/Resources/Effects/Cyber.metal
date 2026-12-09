@@ -111,7 +111,6 @@ float3 fxCyberBeams(float3 color,float2 pixel,float2 size,float2 imageSize,float
     light*=0.65+0.35*clamp(intensity/1.8,0.0,1.0);
     return 1.0-(1.0-color)*(1.0-light);
 }
-#define FX_CENTER_SPECTRUM 1
 float fxHash(float2 p) {
     return fract(sin(dot(p,float2(127.1,311.7)))*43758.5453);
 }
@@ -120,11 +119,6 @@ float3 fxPalette(float phase) {
 }
 float3 fxFinish(float3 light) {
     return pow(1.0-exp(-max(light,float3(0.0,0.0,0.0))),float3(0.4545,0.4545,0.4545));
-}
-// A local expanding impulse, driven by a detected onset rather than random time.
-float3 fxShockwave(float r, float origin, float beat, float3 color) {
-    float radius=origin+(1.0-beat)*0.23;
-    return color*exp(-abs(r-radius)/0.0024)*beat*beat*0.72;
 }
 
 // Fine waveform: 256 FFT bands, drawn as a continuous contour in the upper
@@ -292,17 +286,12 @@ float3 renderEffect(float2 pixel,float2 size,float time,float intensity,float4 a
 }
 
 fragment float4 effectFragment(VertexOut in [[stage_in]],constant Uniforms& u [[buffer(0)]], constant float* spectrum [[buffer(1)]], device const uint* bgPixels [[buffer(2)]]) {
- float2 p=in.position.xy-u.resolution*0.5;
- float index=fract(atan2(p.y,p.x)/6.2831853+0.5)*32.0;
- int lo=int(floor(index));
- float band=mix(spectrum[lo],spectrum[(lo+1)%32],fract(index));
- float4 motion=u.motion; motion.w=band;
  float2 effectPixel=in.position.xy;
  float2 effectSize=u.resolution;
  effectPixel=fxHalo3DPosition(in.position.xy,u.resolution,float2(bgPixels[0],bgPixels[1]));
  float haloSize=max(u.resolution.x/float(bgPixels[0]),u.resolution.y/float(bgPixels[1]))*float(bgPixels[1]);
  effectSize=float2(haloSize,haloSize);
- float3 color=renderEffect(effectPixel,effectSize,u.time,u.intensity,u.audio,motion);
+ float3 color=renderEffect(effectPixel,effectSize,u.time,u.intensity,u.audio,u.motion);
  color*=fxHalo3DVisibility(in.position.xy,u.resolution,float2(bgPixels[0],bgPixels[1]),u.background.x);
 
   if(u.background.x>0.5) {
@@ -315,12 +304,11 @@ fragment float4 effectFragment(VertexOut in [[stage_in]],constant Uniforms& u [[
   color=fxOverBackground(color,background);
  }
 
- if(u.motion.z>0.5 && FX_CENTER_SPECTRUM!=0) {
+ if(u.motion.z>0.5) {
   int fineIndex=fxSpectrumIndex(in.position.xy,u.resolution);
   float2 fineLevels=float2(spectrum[32+fineIndex],spectrum[32+min(fineIndex+1,255)]);
   color=fxSpectrumOverlay(color,in.position.xy,u.resolution,fineLevels);
  }
  color=fxCyberBeams(color,in.position.xy,u.resolution,float2(bgPixels[0],bgPixels[1]),u.time,u.intensity,u.audio,u.motion,1.0);
-
  return float4(color,1);
 }
