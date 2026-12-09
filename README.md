@@ -132,7 +132,15 @@ TEAM_ID='你的 Team ID' bash apple/scripts/export-ios-device.sh
 
 ### 批量构建与交付
 
-`scripts/build-all.sh` 生成共享着色器并依次构建 macOS、Android、Windows；仅在设置 `TEAM_ID` 时导出 iOS IPA，否则跳过 iOS。它不会自动生成待签名归档或本次三端合包。
+一键构建所有端：
+
+```bash
+bash scripts/build-all.sh                      # 着色器 + 测试 + macOS / iOS / Android / Windows
+TEAM_ID='你的 Team ID' bash scripts/build-all.sh  # 同时导出签名 iOS IPA
+bash scripts/build-all.sh --only android,windows --skip-tests
+```
+
+脚本先生成并校验共享着色器（失败即停止），再运行测试并依次构建各端；单个平台失败不影响其他平台，最后汇总结果并列出本次生成的产物，任一步失败时退出码非零。每步日志写入 `build/logs/`。未设置 `TEAM_ID` 时 iOS 只做真机编译检查。它不会生成待签名归档或多端合包。
 
 现有交付脚本用于 macOS 单端或 macOS / Android / Windows 三端的校验和源码导出：
 
