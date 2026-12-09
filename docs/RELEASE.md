@@ -1,6 +1,16 @@
 # 打包与交付记录
 
-更新日期：2026-12-10。当前效果为生命光环、极光流带、3D光环和赛博。macOS、Android、iOS 为 ARM64 构建；Windows 增加 32 位 x86 构建。
+更新日期：2026-12-10。当前效果为生命光环、赛博光环和赛博。macOS、Android、iOS 为 ARM64 构建；Windows 增加 32 位 x86 构建。
+
+## 全项目整理（2026-12-10）
+
+- 移除极光流带；“3D光环”更名为“赛博光环”（稳定 ID `halo-3d` 不变）。四端支持上、下方向键循环切换效果。
+- iOS build 24：应用启动即设置 `.ambient` 混音音频会话，开启音乐律动不再打断其他应用的播放；Info.plist 声明 `screen-capture` 后台模式，切到播放器后采集不再被系统以 −3824 停止。已安装到测试 iPhone 11，真机音乐验收待确认。
+- 目录改为用 `source` / `orbitsFigure` / `brightBeams` / `restylesBackground` 描述效果差异；赛博复用 `halo-3d.shader`，删除逐字重复的 `cyber.shader`，三端原生代码不再按 ID 字符串判断。
+- 删除无效代码：从未执行的非 ring 音频分支、无人读取的 `motion.y` 累计时间与逐像素 `motion.w` 角度频谱插值、未调用的 `fxShockwave`、未使用的 macOS `EffectPicker.swift`、macOS 构建脚本中针对已不存在文件的清理行。
+- Android 分析器与 Apple / Windows 统一：频带幅值改用 Hann 增益 `2/Σw` 归一化（此前低约 12 dB，仅 256 段频谱以 ×4 补偿），鼓点判定加入低频突增条件和 −58 dB 门槛；窗函数与频带边界预先计算。Apple 分析器同样预计算频带边界。Android 真机下需复核散光与光束亮度。
+- 版本库：`android/local.properties`（本机路径）与每次构建重建的 `windows/resources/AppIcon.res` 取消跟踪，补跟踪 Gradle wrapper；修正 `.gitignore` 的错误条目。
+- 验证：着色器生成一致性检查、音频 DSP 与 Metal GPU 测试全部通过；iOS 真机编译、macOS 应用、Android Debug / 开发签名 Release APK、Windows ARM64 / x86 应用与安装包均已重新构建。
 
 ## Android 横竖屏等比裁剪（2026-12-10）
 

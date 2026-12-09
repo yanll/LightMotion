@@ -107,6 +107,8 @@ internal class AndroidPlaybackAudioCapture(
         var buffered = 0
         var lastAnalysis = System.nanoTime()
         var fluxAverage = 0.02f
+        var bassAverage = 0f
+        var previousBass = 0f
         var beat = 0f
         var lastBeat = 0L
         try {
@@ -130,7 +132,7 @@ internal class AndroidPlaybackAudioCapture(
                 for (i in 0 until size) {
                     val value = samples[i].toDouble() / 32768.0
                     rms += value * value
-                    real[i] = value * (0.5 - 0.5 * cos(2.0 * PI * i / (size - 1)))
+                    real[i] = value * WINDOW[i]
                     imaginary[i] = 0.0
                 }
                 rms = sqrt(rms / size)
@@ -147,24 +149,26 @@ internal class AndroidPlaybackAudioCapture(
                 for (i in 0..3) smoothLevels[i] = follow(smoothLevels[i], rawLevels[i], dt, 0.025f, 0.19f)
                 var flux = 0f
                 for (band in 0 until 32) {
-                    val low = 35.0 * Math.pow(400.0, band / 32.0)
-                    val high = 35.0 * Math.pow(400.0, (band + 1) / 32.0)
-                    val level = compress(bandAmplitude(bins, low, min(high, SAMPLE_RATE * 0.48)), gate)
+                    val level = compress(bandAmplitude(bins, PANEL_EDGES[band], min(PANEL_EDGES[band + 1], SAMPLE_RATE * 0.48)), gate)
                     flux += max(0f, level - previousSpectrum[band]) * level * level
                     previousSpectrum[band] = level
                     smoothSpectrum[band] = follow(smoothSpectrum[band], level, dt, 0.016f, 0.16f)
                 }
                 val detailed = FloatArray(256) { index ->
-                    val lower = 35.0*Math.pow(400.0,index/256.0)
-                    val upper = 35.0*Math.pow(400.0,(index+1)/256.0)
-                    compress(bandAmplitude(bins,lower,min(upper,SAMPLE_RATE*0.48))*4f,gate)
+                    compress(bandAmplitude(bins, FINE_EDGES[index], min(FINE_EDGES[index + 1], SAMPLE_RATE * 0.48)), gate)
                 }
                 flux /= 32f
-                if (now - lastBeat > 190_000_000L && rawLevels[0] > 0.12f && flux > max(0.035f, fluxAverage * 1.85f)) {
+                // Same onset rule as Apple and Windows: spectral flux, or a clear bass jump.
+                val bass = rawLevels[1]
+                val onset = db > -58f && now - lastBeat > 190_000_000L &&
+                    (flux > max(0.035f, fluxAverage * 1.85f) || (bass > bassAverage + 0.17f && bass > previousBass + 0.055f && bass > 0.32f))
+                if (onset) {
                     beat = 1f
                     lastBeat = now
                 } else beat *= exp(-dt / 0.17f)
                 fluxAverage += (flux - fluxAverage) * (1f - exp(-dt / 0.7f))
+                bassAverage += (bass - bassAverage) * (1f - exp(-dt / 0.35f))
+                previousBass = bass
                 publish(AudioFeatures(smoothLevels.copyOf(), beat, smoothSpectrum.copyOf(), db, now / 1e9, rawLevels.copyOf(), detailed))
             }
         } catch (_: SecurityException) {
@@ -205,7 +209,7 @@ internal class AndroidPlaybackAudioCapture(
         val last = (highHz * FFT_SIZE / SAMPLE_RATE).toInt().coerceIn(first, power.lastIndex)
         var sum = 0.0
         for (i in first..last) sum += power[i]
-        return (sqrt(sum) / FFT_SIZE).toFloat()
+        return (sqrt(sum) * NORMALIZATION).toFloat()
     }
 
     private fun compress(amplitude: Float, gate: Float): Float =
@@ -248,5 +252,10 @@ internal class AndroidPlaybackAudioCapture(
         const val SAMPLE_RATE = 48_000
         const val FFT_SIZE = 2048
         const val HOP_SIZE = 512
+        val WINDOW = DoubleArray(FFT_SIZE) { 0.5 - 0.5 * cos(2.0 * PI * it / (FFT_SIZE - 1)) }
+        // Hann amplitude normalization 2/Σw, identical to Apple and Windows.
+        val NORMALIZATION = 2.0 / WINDOW.sum()
+        val PANEL_EDGES = DoubleArray(33) { 35.0 * Math.pow(400.0, it / 32.0) }
+        val FINE_EDGES = DoubleArray(257) { 35.0 * Math.pow(400.0, it / 256.0) }
     }
 }

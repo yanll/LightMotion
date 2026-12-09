@@ -5,6 +5,8 @@ import Foundation
 /// Setup/work buffers are reused; PCM capture never performs FFT or allocates.
 final class SpectrumAnalyzer {
     static let size = 2048
+    private static let panelEdges = (0...32).map { 35 * pow(400, Double($0) / 32) }
+    private static let fineEdges = (0...256).map { 35 * pow(400, Double($0) / 256) }
     private let setup: FFTSetup
     private var window = [Float](repeating: 0, count: size)
     private var real = [Float](repeating: 0, count: size)
@@ -65,20 +67,17 @@ final class SpectrumAnalyzer {
         let raw = SIMD4<Float>(compress(rms), compress(magnitude(35, 220)), compress(magnitude(220, 2500)), compress(magnitude(2500, min(14000, sampleRate * 0.48))))
         for i in 0..<4 { levels[i] = follow(levels[i], raw[i]) }
         var flux: Float = 0
+        let nyquistLimit = sampleRate * 0.48
         for i in 0..<32 {
-            let lower = 35 * pow(400, Double(i) / 32)
-            let upper = 35 * pow(400, Double(i + 1) / 32)
-            let value = compress(magnitude(lower, min(upper, sampleRate * 0.48)))
+            let value = compress(magnitude(Self.panelEdges[i], min(Self.panelEdges[i + 1], nyquistLimit)))
             flux += max(0, value - previous[i]) * value * value
             previous[i] = value
             smoothed[i] = follow(smoothed[i], value, attack: 0.016, release: 0.16)
         }
-        // Independent fine spectrum: retain the panel's existing 32-band smoothing and onset logic.
+        // Instant fine spectrum for the center waveform; the 32 panel bands keep their own smoothing.
         var detailed = [Float](repeating: 0, count: 256)
         for i in 0..<256 {
-            let lower = 35 * pow(400, Double(i) / 256)
-            let upper = 35 * pow(400, Double(i + 1) / 256)
-            detailed[i] = compress(magnitude(lower, min(upper, sampleRate * 0.48)))
+            detailed[i] = compress(magnitude(Self.fineEdges[i], min(Self.fineEdges[i + 1], nyquistLimit)))
         }
         flux /= 32
         let onset = db > -58 && timestamp - lastOnset > 0.19 &&

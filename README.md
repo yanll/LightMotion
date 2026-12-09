@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | 生命光环 | [`breathing-ring.shader`](design/effects/breathing-ring.shader) | 三条闭合的渐变波环交织，亮度一致、中心留黑、散光随音乐大幅收放；分别以各自固定的慢速顺时针旋转 |
 | 赛博光环 | [`halo-3d.shader`](design/effects/halo-3d.shader) | 三条透视彩虹环以双叶波浪起伏并缓慢倾转，像失稳陀螺般环绕人物；后半圈受人物遮挡，音频光束更明亮 |
-| 赛博 | [`cyber.shader`](design/effects/cyber.shader) | 独立赛博光环特效，默认显示赛博摇滚背景；音乐强度和鼓点实时改变图片的色调、对比度与柔化 |
+| 赛博 | [`halo-3d.shader`](design/effects/halo-3d.shader)（与赛博光环共用） | 赛博光环特效，默认显示赛博摇滚背景；音乐强度和鼓点实时改变图片的色调、对比度与柔化 |
 
 主页面显示特效、背景图片和左下角三点设置图标；默认打开即播放动画。面板去掉“设置”标题与“音乐律动”文字，使用大号播放／停止按钮启用或关闭音频响应，光强和灵敏度旁显示两位小数。鼠标离开面板 2 秒后自动隐藏，返回或拖动控件时取消隐藏；触屏保留点击交互。四端提供灵敏度控制，画面上半部显示 256 段连续频谱。画面由 GPU 实时计算，背景使用 `design/imgs/赛博摇滚.png`。
 
@@ -52,7 +52,7 @@ Android 10+ 在设置面板点击“音乐律动”波形图标，先允许录�
 
 ## 构建
 
-从仓库根目录运行以下命令。使用本机 Xcode、Android SDK、JDK 17、NDK r26d 和 Zig 0.15.2；本工作区的 NDK 与 Zig 路径记录在 `build/toolchains/toolchain-paths.env`，SDK / NDK 的机器配置位于 `android/local.properties`，不纳入源码归档。
+从仓库根目录运行以下命令。使用本机 Xcode、Android SDK、JDK 17、NDK r26d 和 Zig 0.15.2；本工作区的 NDK 与 Zig 路径记录在 `build/toolchains/toolchain-paths.env`，SDK / NDK 的机器配置位于 `android/local.properties`，不纳入版本库和源码归档；新环境需自行创建（`sdk.dir=…`，可选 `ndk.dir=…`）。
 
 先生成背景资源并确认共享资源同步：
 
