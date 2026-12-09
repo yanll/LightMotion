@@ -15,10 +15,6 @@ struct MetalAudioTests {
         let root = URL(fileURLWithPath: CommandLine.arguments[1])
         let backgroundData = try Data(contentsOf: root.appendingPathComponent("apple/Resources/Background/bg.rgba"))
         let background = backgroundData.withUnsafeBytes { device.makeBuffer(bytes: $0.baseAddress!, length: $0.count, options: .storageModeShared)! }
-        let cyberData = try (1...5).map { try Data(contentsOf: root.appendingPathComponent("apple/Resources/Background/cyber-\($0).rgba")) }
-        let cyberBuffers = cyberData.map { data in data.withUnsafeBytes { device.makeBuffer(bytes: $0.baseAddress!, length: $0.count, options: .storageModeShared)! } }
-        precondition(cyberData.allSatisfy { $0.count == 8 + 2048*1152*4 }, "Cyber backgrounds must share the 2048x1152 RGBA layout")
-        precondition(Set(cyberData.map { $0.hashValue }).count == 5, "Cyber backgrounds must contain five distinct scenes")
         let shaders = try FileManager.default.contentsOfDirectory(at: root.appendingPathComponent("apple/Resources/Effects"), includingPropertiesForKeys: nil).filter { $0.pathExtension == "metal" }
         for url in shaders {
             let source = try String(contentsOf: url, encoding: .utf8)
@@ -40,8 +36,16 @@ struct MetalAudioTests {
             descriptor.colorAttachments[0].pixelFormat = .bgra8Unorm
             let pipeline = try device.makeRenderPipelineState(descriptor: descriptor)
             if url.lastPathComponent == "Cyber.metal" {
-                var sceneHashes = [UInt64]()
-                for (index, scene) in cyberBuffers.enumerated() {
+                // Beams are stripped and only a corner beyond the rings' scatter is compared, so the difference is the image style.
+                let styleSource = source.split(separator:"\n",omittingEmptySubsequences:false).filter { !$0.contains("color=fxCyberBeams(") }.joined(separator:"\n")
+                let styleLibrary = try device.makeLibrary(source:styleSource,options:nil)
+                let styleDescriptor = MTLRenderPipelineDescriptor()
+                styleDescriptor.vertexFunction = styleLibrary.makeFunction(name:"effectVertex")
+                styleDescriptor.fragmentFunction = styleLibrary.makeFunction(name:"effectFragment")
+                styleDescriptor.colorAttachments[0].pixelFormat = .bgra8Unorm
+                let stylePipeline = try device.makeRenderPipelineState(descriptor:styleDescriptor)
+                var cornerHashes = [UInt64]()
+                for level: Float in [0, 1.2] {
                     let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.bgra8Unorm,width:320,height:180,mipmapped:false)
                     desc.storageMode = .shared; desc.usage = [.renderTarget]
                     let texture = device.makeTexture(descriptor:desc)!
@@ -49,29 +53,24 @@ struct MetalAudioTests {
                     let command = queue.makeCommandBuffer()!, encoder = command.makeRenderCommandEncoder(descriptor:pass)!
                     var params = RenderUniforms(resolution:SIMD2(320,180),time:2.4,intensity:1)
                     params.background.x = 1
+                    params.audio = SIMD4(repeating:level)
+                    params.motion = SIMD4(level > 0 ? 1 : 0, 0, 1, 0)
                     let spectrum = [Float](repeating:0,count:288)
-                    encoder.setRenderPipelineState(pipeline)
+                    encoder.setRenderPipelineState(stylePipeline)
                     encoder.setFragmentBytes(&params,length:MemoryLayout<RenderUniforms>.stride,index:0)
                     spectrum.withUnsafeBytes { encoder.setFragmentBytes($0.baseAddress!,length:$0.count,index:1) }
-                    encoder.setFragmentBuffer(scene,offset:0,index:2)
+                    encoder.setFragmentBuffer(background,offset:0,index:2)
                     encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:3)
                     encoder.endEncoding();command.commit();command.waitUntilCompleted()
                     if let error=command.error { throw error }
-                    var pixels=[UInt8](repeating:0,count:320*180*4)
-                    texture.getBytes(&pixels,bytesPerRow:320*4,from:MTLRegionMake2D(0,0,320,180),mipmapLevel:0)
+                    var corner=[UInt8](repeating:0,count:32*32*4)
+                    texture.getBytes(&corner,bytesPerRow:32*4,from:MTLRegionMake2D(0,0,32,32),mipmapLevel:0)
                     var hash:UInt64=1469598103934665603
-                    for pixel in pixels { hash=(hash ^ UInt64(pixel)) &* 1099511628211 }
-                    sceneHashes.append(hash)
-                    if index == 0 && CommandLine.arguments.contains("--previews") {
-                        var rgba=pixels
-                        for i in stride(from:0,to:rgba.count,by:4) { rgba.swapAt(i,i+2) }
-                        let bitmap=NSBitmapImageRep(bitmapDataPlanes:nil,pixelsWide:320,pixelsHigh:180,bitsPerSample:8,samplesPerPixel:4,hasAlpha:true,isPlanar:false,colorSpaceName:.deviceRGB,bytesPerRow:320*4,bitsPerPixel:32)!
-                        rgba.withUnsafeBufferPointer { bitmap.bitmapData!.update(from:$0.baseAddress!,count:rgba.count) }
-                        try bitmap.representation(using:.png,properties:[:])!.write(to:URL(fileURLWithPath:"/private/tmp/luma-cyber-stage-1.png"))
-                    }
+                    for pixel in corner { hash=(hash ^ UInt64(pixel)) &* 1099511628211 }
+                    cornerHashes.append(hash)
                 }
-                precondition(Set(sceneHashes).count == 5, "Cyber stages must render five distinct images")
-                print("PASS: five Cyber backgrounds render as distinct scenes")
+                precondition(cornerHashes[0] != cornerHashes[1], "Cyber must restyle the shared background with music")
+                print("PASS: Cyber restyles the shared background with music")
             }
             // Keep scatter regression checks independent of the intentionally overlapping beams.
             // The real production pipeline is exercised separately with the PNG both shown and hidden.

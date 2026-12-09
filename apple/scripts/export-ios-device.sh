@@ -24,6 +24,8 @@ xcodebuild -exportArchive -archivePath "$ARCHIVE" -exportPath "$EXPORT" \
 IPA="$(find "$EXPORT" -maxdepth 1 -name '*.ipa' -print -quit)"
 test -n "$IPA"
 VERIFY="$EXPORT/verify"
+# Files left by an older export would fail the seal check below.
+rm -rf "$VERIFY"
 mkdir -p "$VERIFY"
 unzip -oq "$IPA" -d "$VERIFY"
 APP="$(find "$VERIFY/Payload" -maxdepth 1 -name '*.app' -print -quit)"

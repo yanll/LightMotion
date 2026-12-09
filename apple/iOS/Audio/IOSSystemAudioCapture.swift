@@ -1,6 +1,9 @@
 import CoreMedia
 import ScreenCaptureKit
 import Foundation
+import os
+
+private let log = Logger(subsystem: "studio.luma.breath.ios", category: "audio")
 
 /// The system picker grants screen/audio access. Only audio buffers are consumed;
 /// no microphone, video output, recording file or broadcast extension is created.
@@ -98,6 +101,8 @@ final class IOSSystemAudioCapture: NSObject, AudioSignalCapture, SCContentSharin
     }
 
     func stream(_ stream: SCStream, didStopWithError error: Error) {
+        let code = (error as NSError).code
+        log.error("SCStream stopped: \(code, privacy: .public) \(error.localizedDescription, privacy: .public)")
         DispatchQueue.main.async { [weak self, weak stream] in
             guard let self, self.requested, let stream, self.stream === stream else { return }
             self.finish("采集已结束：\(error.localizedDescription)")

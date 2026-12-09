@@ -1,6 +1,5 @@
 import UIKit
 import MetalKit
-import AVFoundation
 
 final class EffectsViewController: UIViewController {
     private var metalView: MTKView!
@@ -54,8 +53,6 @@ final class EffectsViewController: UIViewController {
         metalView.preferredFramesPerSecond = UIScreen.main.maximumFramesPerSecond
         configureSettings()
         updateState()
-        // The default soloAmbient session interrupts other apps' music when it activates; this app only listens.
-        try? AVAudioSession.sharedInstance().setCategory(.ambient)
         NotificationCenter.default.addObserver(self, selector: #selector(background), name: UIApplication.didEnterBackgroundNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(foreground), name: UIApplication.willEnterForegroundNotification, object: nil)
         // The screen-sharing picker can return without a foreground notification; becoming active always follows it.
