@@ -192,7 +192,7 @@ vec3 renderEffect(vec2 pixel,vec2 size,float time,float intensity,vec4 audio,vec
         float sideTilt=0.095*sin(t*0.82+0.45+f*0.37);
         float q=p.y-sideTilt*p.x;
         float denominator=tilt+perspective*q;
-        float z=clamp(q/denominator,-0.40,0.40);
+        float z=clamp(q/denominator,-0.62,0.62);
         // The shallow wave keeps this projection single-valued. Fixed-point
         // steps recover the raised/lowered world-space contour.
         // Limit the solve to the ring's world-space neighborhood so rays near
@@ -202,9 +202,9 @@ vec3 renderEffect(vec2 pixel,vec2 size,float time,float intensity,vec4 audio,vec
             float wStep=1.0-perspective*z;
             float angle=atan(-z,p.x*wStep);
             height=(0.0045+0.0007*sin(t*0.66+f))*sin(2.0*angle-t*0.90+phaseOffset);
-            z=clamp((q-height)/denominator,-0.40,0.40);
+            z=clamp((q-height)/denominator,-0.62,0.62);
         }
-        float depthFade=1.0-smoothstep(0.31,0.39,abs((q-height)/denominator));
+        float depthFade=1.0-smoothstep(0.46,0.60,abs((q-height)/denominator));
         if(depthFade<=0.0) continue;
         float w=1.0-perspective*z;
         vec2 plane=vec2(p.x*w,-z);
@@ -229,7 +229,7 @@ vec3 renderEffect(vec2 pixel,vec2 size,float time,float intensity,vec4 audio,vec
                       +(0.0036+0.0006*sin(t*1.48+phaseOffset))*sin(ringAngle*11.0-phaseOffset*0.6);
         float figureEight=0.014*sin(2.0*a+t*0.70+phaseOffset);
         float radialOffset=r-0.244-idleWave-figureEight;
-        if(abs(radialOffset)>0.18) continue;
+        if(abs(radialOffset)>0.28) continue;
         float d=abs(radialOffset)*distanceScale;
 
         float huePhase=ringAngle/6.2831853+0.065*sin(ringAngle*3.0)+f*0.055;
@@ -244,8 +244,8 @@ vec3 renderEffect(vec2 pixel,vec2 size,float time,float intensity,vec4 audio,vec
         float energy=intensity*(0.94+0.06*(0.5+0.5*sin(t*1.05)));
         // Match the life ring's scattered light in world space: it follows
         // the same perspective plane and remains narrow at the distant edge.
-        float scatterWidth=(0.001+(radialOffset<0.0?0.012:0.040)*pulse)*distanceScale;
-        float scatterFade=1.0-smoothstep(0.12,0.18,abs(radialOffset));
+        float scatterWidth=(0.001+(radialOffset<0.0?0.016:0.060)*pulse)*distanceScale;
+        float scatterFade=1.0-smoothstep(0.20,0.28,abs(radialOffset));
         float scatteredGlow=exp(-d/max(scatterWidth,0.00001))*scatterFade*1.5*pow(pulse,1.15);
         col+=color*(core*1.65+filament*1.10+tightGlow*0.18)*energy*depthFade;
         scatter+=color*scatteredGlow*energy*depthFade;
