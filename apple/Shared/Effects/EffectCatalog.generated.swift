@@ -6,8 +6,10 @@ struct EffectDefinition: Identifiable, Equatable {
     let name: String
     let description: String
     let shader: String
+    let ringAudio: Bool
     static let all: [EffectDefinition] = [
-        EffectDefinition(id: "breathing-ring", name: "生命光环", description: "三环交织旋转，散光随音乐收放", shader: "BreathingRing"),
-        EffectDefinition(id: "aurora", name: "极光流带", description: "让极光，在指尖缓缓流淌", shader: "Aurora"),
+        EffectDefinition(id: "breathing-ring", name: "生命光环", description: "三环交织旋转，散光随音乐收放", shader: "BreathingRing", ringAudio: true),
+        EffectDefinition(id: "aurora", name: "极光流带", description: "让极光，在指尖缓缓流淌", shader: "Aurora", ringAudio: false),
+        EffectDefinition(id: "halo-3d", name: "3D光环", description: "三环呈8字波浪起伏，像陀螺般倾转环绕人物，光束随音乐闪耀", shader: "Halo3D", ringAudio: true),
     ]
 }

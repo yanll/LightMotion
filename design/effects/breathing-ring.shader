@@ -8,8 +8,8 @@ float3 renderEffect(float2 pixel, float2 size, float time, float intensity, floa
     a=-a;
 #endif
     float aa=0.75/m;
-    float3 col=float3(0.0);
-    float3 scatter=float3(0.0);
+    float3 col=float3(0.0,0.0,0.0);
+    float3 scatter=float3(0.0,0.0,0.0);
 
     // Three separate closed contours; audio changes only their scattered light, never their shape or rotation.
     for(int i=0;i<3;i++) {
@@ -60,7 +60,7 @@ float3 renderEffect(float2 pixel, float2 size, float time, float intensity, floa
     float scatterPeak=max(scatter.x,max(scatter.y,scatter.z));
     scatter*=0.65/(0.65+scatterPeak);
     col+=scatter*smoothstep(0.190,0.220,r);
-    float3 outputColor=pow(1.0-exp(-max(col,float3(0.0))),float3(0.4545));
+    float3 outputColor=pow(1.0-exp(-max(col,float3(0.0,0.0,0.0))),float3(0.4545,0.4545,0.4545));
     float2 pixelCell=floor(pixel);
     float noise=fxHash(pixelCell+float2(17.0,31.0))-fxHash(pixelCell+float2(113.0,71.0));
     float luminance=dot(outputColor,float3(0.2126,0.7152,0.0722));

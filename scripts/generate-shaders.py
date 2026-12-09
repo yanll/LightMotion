@@ -62,7 +62,21 @@ native_background = """float3 fxBackgroundPixel(int x,int y) {
 """ + background_common
 hlsl_sources = []
 for effect in effects:
-    body = '#define FX_CENTER_SPECTRUM ' + ('1' if effect['id'] == 'breathing-ring' else '0') + '\n' + common + '\n' + (ROOT / f"design/effects/{effect['id']}.shader").read_text()
+    body = '#define FX_CENTER_SPECTRUM ' + ('1' if effect.get('centerSpectrum', False) else '0') + '\n' + common + '\n' + (ROOT / f"design/effects/{effect['id']}.shader").read_text()
+    beam_boost = '1.0' if effect['id'] == 'halo-3d' else '0.0'
+    layout = ''' float2 effectPixel=FX_PIXEL;
+ float2 effectSize=FX_SIZE;
+'''
+    visibility = ''
+    if effect['id'] == 'halo-3d':
+        layout += ''' effectPixel=fxHalo3DPosition(FX_PIXEL,FX_SIZE,float2(bgPixels[0],bgPixels[1]));
+ float haloSize=max(FX_SIZE.x/float(bgPixels[0]),FX_SIZE.y/float(bgPixels[1]))*float(bgPixels[1]);
+ effectSize=float2(haloSize,haloSize);
+'''
+        visibility = ' color*=fxHalo3DVisibility(FX_PIXEL,FX_SIZE,float2(bgPixels[0],bgPixels[1]),FX_BACKGROUND.x);\n'
+    def scene(code, pixel, size, background, glsl=False):
+        result = code.replace('FX_PIXEL',pixel).replace('FX_SIZE',size).replace('FX_BACKGROUND',background)
+        return result.replace('float2','vec2') if glsl else result
     assert 'float3 renderEffect(' in body, f"Missing renderEffect: {effect['id']}"
     emit(f"apple/Resources/Effects/{effect['shader']}.metal", metal_header + metal_background + beams_common + spectrum_common + body + '''
 fragment float4 effectFragment(VertexOut in [[stage_in]],constant Uniforms& u [[buffer(0)]], constant float* spectrum [[buffer(1)]], device const uint* bgPixels [[buffer(2)]]) {
@@ -71,14 +85,15 @@ fragment float4 effectFragment(VertexOut in [[stage_in]],constant Uniforms& u [[
  int lo=int(floor(index));
  float band=mix(spectrum[lo],spectrum[(lo+1)%32],fract(index));
  float4 motion=u.motion; motion.w=band;
- float3 color=renderEffect(in.position.xy,u.resolution,u.time,u.intensity,u.audio,motion);
+''' + scene(layout,'in.position.xy','u.resolution','u.background') + ''' float3 color=renderEffect(effectPixel,effectSize,u.time,u.intensity,u.audio,motion);
+''' + scene(visibility,'in.position.xy','u.resolution','u.background') + '''
  if(u.background.x>0.5) {
   float2 imageSize=float2(bgPixels[0],bgPixels[1]);
   float3 background=fxBackgroundColor(in.position.xy,u.resolution,imageSize,bgPixels);
   color=fxOverBackground(color,background);
  }
- if(u.motion.z>0.5 && FX_CENTER_SPECTRUM!=0) color=fxSpectrumOverlay(color,in.position.xy,u.resolution,spectrum[32+fxSpectrumIndex(in.position.xy,u.resolution)]);
- color=fxCyberBeams(color,in.position.xy,u.resolution,float2(bgPixels[0],bgPixels[1]),u.time,u.intensity,u.audio,u.motion);
+ if(u.motion.z>0.5 && FX_CENTER_SPECTRUM!=0) color=fxSpectrumOverlay(color,effectPixel,effectSize,spectrum[32+fxSpectrumIndex(effectPixel,effectSize)]);
+ color=fxCyberBeams(color,in.position.xy,u.resolution,float2(bgPixels[0],bgPixels[1]),u.time,u.intensity,u.audio,u.motion,'''+beam_boost+''');
  return float4(color,1);
 }
 ''')
@@ -91,26 +106,28 @@ layout(set=0,binding=1,std430) readonly buffer SpectrumValues { float spectrum[]
 layout(location=0) out vec4 outColor;
 ''' + glsl + '''
 void main() {
- vec3 color=renderEffect(gl_FragCoord.xy,u.resolution,u.time,u.intensity,u.audio,u.motion);
+''' + scene(layout,'gl_FragCoord.xy','u.resolution','u.background',True) + ''' vec3 color=renderEffect(effectPixel,effectSize,u.time,u.intensity,u.audio,u.motion);
+''' + scene(visibility,'gl_FragCoord.xy','u.resolution','u.background',True) + '''
  if(u.background.x>0.5) {
   vec2 imageSize=vec2(bgPixels[0],bgPixels[1]);
   vec3 background=fxBackgroundColor(gl_FragCoord.xy,u.resolution,imageSize);
   color=fxOverBackground(color,background);
  }
- if(u.motion.z>0.5 && FX_CENTER_SPECTRUM!=0) color=fxSpectrumOverlay(color,gl_FragCoord.xy,u.resolution,spectrum[32+fxSpectrumIndex(gl_FragCoord.xy,u.resolution)]);
- color=fxCyberBeams(color,gl_FragCoord.xy,u.resolution,vec2(bgPixels[0],bgPixels[1]),u.time,u.intensity,u.audio,u.motion);
+ if(u.motion.z>0.5 && FX_CENTER_SPECTRUM!=0) color=fxSpectrumOverlay(color,effectPixel,effectSize,spectrum[32+fxSpectrumIndex(effectPixel,effectSize)]);
+ color=fxCyberBeams(color,gl_FragCoord.xy,u.resolution,vec2(bgPixels[0],bgPixels[1]),u.time,u.intensity,u.audio,u.motion,'''+beam_boost+''');
  outColor=vec4(color,1);
 }
 ''')
     hlsl = hlsl_header + (native_background + beams_common + spectrum_common + body).replace('fract(', 'frac(').replace('mix(', 'lerp(') + '''
 float4 PSMain(VertexOut v) : SV_TARGET {
- float3 color=renderEffect(v.position.xy,resolution,time,intensity,float4(0.0,0.0,0.0,0.0),float4(0.0,0.0,0.0,0.0));
+''' + scene(layout,'v.position.xy','resolution','background') + ''' float3 color=renderEffect(effectPixel,effectSize,time,intensity,float4(0.0,0.0,0.0,0.0),float4(0.0,0.0,0.0,0.0));
+''' + scene(visibility,'v.position.xy','resolution','background') + '''
  if(background.x>0.5) {
   float2 imageSize=float2(bgPixels[0],bgPixels[1]);
   float3 backdrop=fxBackgroundColor(v.position.xy,resolution,imageSize);
   color=fxOverBackground(color,backdrop);
  }
- color=fxCyberBeams(color,v.position.xy,resolution,float2(bgPixels[0],bgPixels[1]),time,intensity,float4(0.0,0.0,0.0,0.0),float4(0.0,0.0,0.0,0.0));
+ color=fxCyberBeams(color,v.position.xy,resolution,float2(bgPixels[0],bgPixels[1]),time,intensity,float4(0.0,0.0,0.0,0.0),float4(0.0,0.0,0.0,0.0),'''+beam_boost+''');
  return float4(color,1);
 }
 '''
@@ -131,21 +148,22 @@ struct EffectDefinition: Identifiable, Equatable {
     let name: String
     let description: String
     let shader: String
+    let ringAudio: Bool
     static let all: [EffectDefinition] = [
 '''
 for e in effects:
-    swift += '        EffectDefinition(' + ', '.join(f'{key}: {quoted(e[key])}' for key in ('id','name','description','shader')) + '),\n'
+    swift += '        EffectDefinition(' + ', '.join(f'{key}: {quoted(e[key])}' for key in ('id','name','description','shader')) + ', ringAudio: ' + str(e.get('ringAudio',False)).lower() + '),\n'
 swift += '    ]\n}\n'
 emit('apple/Shared/Effects/EffectCatalog.generated.swift', swift)
 kotlin = '''// Generated by scripts/generate-shaders.py. Edit design/effects/catalog.json.
 package studio.luma.breath.effects
 
-data class EffectDefinition(val id: String, val name: String, val description: String)
+data class EffectDefinition(val id: String, val name: String, val description: String, val ringAudio: Boolean)
 object EffectCatalog {
     val all = listOf(
 '''
 for e in effects:
-    kotlin += '        EffectDefinition(' + ', '.join(quoted(e[k]) for k in ('id','name','description')) + '),\n'
+    kotlin += '        EffectDefinition(' + ', '.join(quoted(e[k]) for k in ('id','name','description')) + ', ' + str(e.get('ringAudio',False)).lower() + '),\n'
 kotlin += '    )\n}\n'
 emit('android/app/src/main/java/studio/luma/breath/effects/EffectCatalog.kt', kotlin)
 emit('android/app/src/main/cpp/effects.generated.h', '// Generated. Edit design/effects/catalog.json.\n#pragma once\n#include <array>\nstatic constexpr std::array<const char*, ' + str(len(effects)) + '> kFragmentAssets = {\n' + ',\n'.join('    "shaders/' + e['id'] + '.frag.spv"' for e in effects) + '\n};\n')

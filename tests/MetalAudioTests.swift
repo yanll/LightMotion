@@ -18,13 +18,14 @@ struct MetalAudioTests {
         let shaders = try FileManager.default.contentsOfDirectory(at: root.appendingPathComponent("apple/Resources/Effects"), includingPropertiesForKeys: nil).filter { $0.pathExtension == "metal" }
         for url in shaders {
             let source = try String(contentsOf: url, encoding: .utf8)
+            let beamBoost = url.lastPathComponent == "Halo3D.metal" ? "1.0" : "0.0"
             // Isolate the background light from the existing rings and spectrum.
             let beamTestSource = """
             fragment float4 beamTestFragment(VertexOut in [[stage_in]],constant Uniforms& u [[buffer(0)]],device const uint* bgPixels [[buffer(2)]]) {
                 float2 imageSize=float2(bgPixels[0],bgPixels[1]);
                 float3 background=float3(0.0);
                 if(u.background.x>0.5) background=fxBackgroundColor(in.position.xy,u.resolution,imageSize,bgPixels);
-                if(u.background.y>0.5) background=fxCyberBeams(background,in.position.xy,u.resolution,imageSize,u.time,u.intensity,u.audio,u.motion);
+                if(u.background.y>0.5) background=fxCyberBeams(background,in.position.xy,u.resolution,imageSize,u.time,u.intensity,u.audio,u.motion,\(beamBoost));
                 return float4(background,1);
             }
             """
@@ -48,6 +49,7 @@ struct MetalAudioTests {
             var innerLightPixels = [Int]()
             var outerBrightness = [UInt8]()
             let isRing = url.lastPathComponent == "BreathingRing.metal"
+            let isHalo3D = url.lastPathComponent == "Halo3D.metal"
             var silentPixels = [UInt8]()
             let strengths: [Float] = isRing ? [0, 0.35, 1] : [0, 1]
             for strength in strengths {
@@ -293,6 +295,120 @@ struct MetalAudioTests {
                     }
                 }
             }
+            if isHalo3D {
+                // Isolate projection and person occlusion from the image, waveform and beams.
+                let haloSource = source + """
+                fragment float4 haloTestFragment(VertexOut in [[stage_in]],constant Uniforms& u [[buffer(0)]],device const uint* bgPixels [[buffer(2)]]) {
+                    float2 imageSize=float2(bgPixels[0],bgPixels[1]);
+                    float sceneSize=max(u.resolution.x/imageSize.x,u.resolution.y/imageSize.y)*imageSize.y;
+                    float2 pixel=fxHalo3DPosition(in.position.xy,u.resolution,imageSize);
+                    float3 color=renderEffect(pixel,float2(sceneSize),u.time,u.intensity,u.audio,u.motion);
+                    color*=fxHalo3DVisibility(in.position.xy,u.resolution,imageSize,u.background.x);
+                    return float4(color,1);
+                }
+                """
+                let haloLibrary = try device.makeLibrary(source:haloSource,options:nil)
+                let haloDescriptor = MTLRenderPipelineDescriptor()
+                haloDescriptor.vertexFunction = haloLibrary.makeFunction(name:"effectVertex")
+                haloDescriptor.fragmentFunction = haloLibrary.makeFunction(name:"haloTestFragment")
+                haloDescriptor.colorAttachments[0].pixelFormat = .bgra8Unorm
+                let haloPipeline = try device.makeRenderPipelineState(descriptor:haloDescriptor)
+                func renderHalo(_ strength:Float = 0,width:Int,height:Int,at time:Float = 2.4,occlusion:Bool = false,composite:Bool = false,backgroundVisible:Bool = true,fine:Float = 0,beams:Bool = false,band:Int? = nil) throws -> [UInt8] {
+                    let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.bgra8Unorm,width:width,height:height,mipmapped:false)
+                    desc.storageMode = .shared;desc.usage = [.renderTarget]
+                    let texture = device.makeTexture(descriptor:desc)!
+                    let pass = MTLRenderPassDescriptor();pass.colorAttachments[0].texture = texture;pass.colorAttachments[0].storeAction = .store
+                    let command = queue.makeCommandBuffer()!,encoder = command.makeRenderCommandEncoder(descriptor:pass)!
+                    var u = RenderUniforms(resolution:SIMD2(Float(width),Float(height)),time:time,intensity:1.8)
+                    u.background.x = (composite ? backgroundVisible : occlusion) ? 1 : 0
+                    u.audio = SIMD4(repeating:strength*1.35)
+                    if let band = band { u.audio = .zero;u.audio[band] = strength*1.35 }
+                    // No beat or beams: isolate each band's scatter and the center spectrum.
+                    u.motion.z = fine>0 || beams ? 1 : 0
+                    let spectrum = [Float](repeating:0,count:32)+[Float](repeating:fine,count:256)
+                    encoder.setRenderPipelineState(composite ? pipeline : haloPipeline)
+                    encoder.setFragmentBytes(&u,length:MemoryLayout<RenderUniforms>.stride,index:0)
+                    spectrum.withUnsafeBytes { encoder.setFragmentBytes($0.baseAddress!,length:$0.count,index:1) }
+                    encoder.setFragmentBuffer(background,offset:0,index:2)
+                    encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:3)
+                    encoder.endEncoding();command.commit();command.waitUntilCompleted()
+                    if let error = command.error { throw error }
+                    var pixels = [UInt8](repeating:0,count:width*height*4)
+                    texture.getBytes(&pixels,bytesPerRow:width*4,from:MTLRegionMake2D(0,0,width,height),mipmapLevel:0)
+                    return pixels
+                }
+                func brightness(_ pixels:[UInt8],_ x:Int,_ y:Int,_ width:Int)->Int {
+                    let index=(y*width+x)*4
+                    return Int(max(pixels[index],max(pixels[index+1],pixels[index+2])))
+                }
+                func saveHalo(_ pixels:[UInt8],width:Int,height:Int,name:String) throws {
+                    var rgba=pixels
+                    for i in stride(from:0,to:rgba.count,by:4) { rgba.swapAt(i,i+2) }
+                    let bitmap=NSBitmapImageRep(bitmapDataPlanes:nil,pixelsWide:width,pixelsHigh:height,bitsPerSample:8,samplesPerPixel:4,hasAlpha:true,isPlanar:false,colorSpaceName:.deviceRGB,bytesPerRow:width*4,bitsPerPixel:32)!
+                    rgba.withUnsafeBufferPointer { bitmap.bitmapData!.update(from:$0.baseAddress!,count:rgba.count) }
+                    try bitmap.representation(using:.png,properties:[:])!.write(to:URL(fileURLWithPath:"/private/tmp/luma-halo-3d-\(name).png"))
+                }
+                for (width,height) in [(960,540),(512,512),(384,680)] {
+                    let full=try renderHalo(width:width,height:height)
+                    if CommandLine.arguments.contains("--previews") { try saveHalo(full,width:width,height:height,name:"black-\(width)") }
+                    let masked=try renderHalo(width:width,height:height,occlusion:true)
+                    let weak=try renderHalo(0.25,width:width,height:height)
+                    let loud=try renderHalo(1,width:width,height:height)
+                    let scale=max(Float(width)/2548,Float(height)/1438)
+                    let scene=scale*1438, cx=Float(width)*0.5, cy=Float(height)*0.5+0.285*scene
+                    var x0=width,x1=0,y0=height,y1=0,near=0,far=0,hidden=0,front=0
+                    var weakBloom=0,loudBloom=0
+                    for y in 0..<height { for x in 0..<width {
+                        let light=brightness(full,x,y,width)
+                        if light>160 {
+                            x0=min(x0,x);x1=max(x1,x);y0=min(y0,y);y1=max(y1,y)
+                            let depth=Int(abs(Float(y)+0.5-cy))
+                            if Float(y)+0.5>cy { near=max(near,depth) } else { far=max(far,depth) }
+                        }
+                        if brightness(masked,x,y,width)+30<light { hidden += 1;precondition(Float(y)<cy,"Only the rear arc may be hidden by the person") }
+                        if Float(y)>cy && light>160 { front += 1;precondition(brightness(masked,x,y,width)==light,"Front arc must pass in front of the person") }
+                        let original=brightness(full,x,y,width)
+                        if original<24 && brightness(weak,x,y,width)>32 { weakBloom += 1 }
+                        if original<24 && brightness(loud,x,y,width)>32 { loudBloom += 1 }
+                    } }
+                    let ratio=Float(y1-y0)/Float(x1-x0)
+                    print("3D halo metrics \(width)x\(height): bounds \(x0),\(y0)–\(x1),\(y1), ratio \(ratio), near/far \(near)/\(far), hidden \(hidden), bloom \(weakBloom)/\(loudBloom)");fflush(stdout)
+                    precondition(ratio>0.055 && ratio<0.20,"3D halo must retain a shallow perspective projection while tilting")
+                    precondition(abs(Float(y0+y1)*0.5-cy)<scene*0.012,"Halo must follow the person's source-image anchor")
+                    if width>height { precondition(near>far,"Perspective must enlarge the near arc") }
+                    precondition(hidden>3 && front>100,"Rear arc must be occluded while the front arc remains visible")
+                    precondition(loudBloom>weakBloom+50,"3D scatter must visibly expand with music")
+                    let later=try renderHalo(width:width,height:height,at:10.4)
+                    let movingPixels=zip(full,later).enumerated().filter { $0.offset%4 != 3 && abs(Int($0.element.0)-Int($0.element.1))>32 }.count
+                    precondition(movingPixels>150,"3D contour must visibly precess and undulate over time")
+                    for band in 1...3 {
+                        let single=try renderHalo(1,width:width,height:height,band:band)
+                        precondition(single != full && single != loud,"Each of the three bands must independently drive its own scatter")
+                    }
+                    let noMeter=try renderHalo(width:width,height:height,composite:true,backgroundVisible:false)
+                    let meter=try renderHalo(width:width,height:height,composite:true,backgroundVisible:false,fine:1)
+                    let musicNoBeams=try renderHalo(0.45,width:width,height:height,composite:true,backgroundVisible:false)
+                    let musicBeams=try renderHalo(0.45,width:width,height:height,composite:true,backgroundVisible:false,beams:true)
+                    let beamGain=zip(musicNoBeams,musicBeams).enumerated().reduce(0) { total,item in
+                        total + (item.offset%4 == 3 ? 0 : max(0,Int(item.element.1)-Int(item.element.0)))
+                    }
+                    precondition(beamGain>20000,"3D effect must visibly add its brighter audio beams")
+                    precondition(noMeter==full,"Hiding the background must restore complete rings without a person mask")
+                    precondition(meter != noMeter,"3D halo must retain the independent fine spectrum")
+                    for y in 0..<height { for x in 0..<width {
+                        if abs((Float(x)+0.5-cx)/scene)>0.075 || abs((Float(y)+0.5-cy)/scene)>0.17 {
+                            let index=(y*width+x)*4
+                            precondition(meter[index..<index+4]==noMeter[index..<index+4],"Fine spectrum must stay aligned to the floating halo center")
+                        }
+                    } }
+                    if CommandLine.arguments.contains("--previews") {
+                        try saveHalo(later,width:width,height:height,name:"tilted-\(width)")
+                        try saveHalo(try renderHalo(width:width,height:height,composite:true),width:width,height:height,name:"stage-\(width)")
+                        try saveHalo(try renderHalo(1,width:width,height:height,composite:true,fine:1),width:width,height:height,name:"music-\(width)")
+                    }
+                    print("PASS: 3D projection, source-aligned crop, rear-person occlusion, three-band scatter, fine spectrum and background toggle \(width)x\(height)")
+                }
+            }
             // The background toggle changes only compositing: black effect regions show the image;
             // switching it off removes the PNG while retaining audio beams when audio is active.
             let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.bgra8Unorm,width:512,height:512,mipmapped:false)
@@ -313,7 +429,7 @@ struct MetalAudioTests {
             var pixels = [UInt8](repeating:0,count:512*512*4)
             texture.getBytes(&pixels,bytesPerRow:512*4,from:MTLRegionMake2D(0,0,512,512),mipmapLevel:0)
             precondition(pixels != silentPixels,"Background toggle must change the composition")
-            precondition(zip(pixels,silentPixels).allSatisfy { Int($0.0)+1 >= Int($0.1) },"Background must preserve effect brightness")
+            if !isHalo3D { precondition(zip(pixels,silentPixels).allSatisfy { Int($0.0)+1 >= Int($0.1) },"Background must preserve effect brightness") }
             // At the center the ring contributes zero; compare GPU sampling against the PNG's four center texels.
             if isRing {
                 let bytes = [UInt8](backgroundData)

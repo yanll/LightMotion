@@ -10,8 +10,11 @@ final class EffectsViewController: UIViewController {
     private let intensitySlider = UISlider()
     private let audioButton = UIButton(type: .system)
     private let backgroundSwitch = UISwitch()
-    private let spectrumMeter = SpectrumMeterView(frame: .zero)
     private let sensitivitySlider = UISlider()
+    private let intensityValue = UILabel()
+    private let sensitivityValue = UILabel()
+    private var settingsHideTimer: Timer?
+    private var pointerInSettings = false
     private var audioCapture: (any AudioSignalCapture)?
     private var audioSession = UUID()
     private var active = true
@@ -42,7 +45,7 @@ final class EffectsViewController: UIViewController {
     private func configureSettings() {
         settingsButton.translatesAutoresizingMaskIntoConstraints = false
         settingsButton.tintColor = .white
-        settingsButton.setImage(UIImage(systemName: "gearshape.fill"), for: .normal)
+        settingsButton.setImage(UIImage(systemName: "ellipsis"), for: .normal)
         settingsButton.accessibilityLabel = "设置"
         settingsButton.addTarget(self, action: #selector(toggleSettings), for: .touchUpInside)
         view.addSubview(settingsButton)
@@ -55,9 +58,8 @@ final class EffectsViewController: UIViewController {
         settingsPanel.isHidden = true
         view.addSubview(settingsPanel)
 
-        let heading = UILabel()
-        heading.text = "设置"; heading.textColor = .white
-        heading.font = .systemFont(ofSize: 14, weight: .semibold)
+        settingsPanel.addGestureRecognizer(UIHoverGestureRecognizer(target: self, action: #selector(settingsHovered(_:))))
+        settingsButton.addGestureRecognizer(UIHoverGestureRecognizer(target: self, action: #selector(settingsHovered(_:))))
         effectPicker.selectedSegmentIndex = 0
         effectPicker.addTarget(self, action: #selector(effectChanged), for: .valueChanged)
         effectPicker.accessibilityLabel = "光影特效"
@@ -71,16 +73,15 @@ final class EffectsViewController: UIViewController {
         strengthLabel.text = "光强"; strengthLabel.textColor = UIColor(white: 0.88, alpha: 1)
         strengthLabel.font = .systemFont(ofSize: 12)
 
-        let sliderRow = UIStackView(arrangedSubviews: [strengthLabel, intensitySlider])
+        configureValue(intensityValue, value: intensitySlider.value)
+        let sliderRow = UIStackView(arrangedSubviews: [strengthLabel, intensitySlider, intensityValue])
         sliderRow.axis = .horizontal; sliderRow.alignment = .center; sliderRow.spacing = 12
 
         audioButton.translatesAutoresizingMaskIntoConstraints = false
         audioButton.addTarget(self, action: #selector(audioChanged), for: .touchUpInside)
         updateAudioButton(false)
-        let audioLabel = UILabel()
-        audioLabel.text = "音乐律动"; audioLabel.textColor = .white
-        let audioRow = UIStackView(arrangedSubviews: [audioLabel, audioButton])
-        audioRow.axis = .horizontal; audioRow.alignment = .center; audioRow.spacing = 12
+        let audioRow = UIStackView(arrangedSubviews: [audioButton])
+        audioRow.axis = .vertical; audioRow.alignment = .center
         backgroundSwitch.isOn = renderer.backgroundEnabled
         backgroundSwitch.accessibilityLabel = "显示背景"
         backgroundSwitch.addTarget(self, action: #selector(backgroundChanged), for: .valueChanged)
@@ -101,9 +102,10 @@ final class EffectsViewController: UIViewController {
         let sensitivityLabel = UILabel()
         sensitivityLabel.text = "灵敏度"; sensitivityLabel.textColor = .white
         sensitivityLabel.font = .systemFont(ofSize: 12)
-        let sensitivityRow = UIStackView(arrangedSubviews: [sensitivityLabel, sensitivitySlider])
+        configureValue(sensitivityValue, value: sensitivitySlider.value)
+        let sensitivityRow = UIStackView(arrangedSubviews: [sensitivityLabel, sensitivitySlider, sensitivityValue])
         sensitivityRow.axis = .horizontal; sensitivityRow.alignment = .center; sensitivityRow.spacing = 12
-        let stack = UIStackView(arrangedSubviews: [heading, effectPicker, sliderRow, sensitivityRow, audioRow, backgroundRow, spectrumMeter])
+        let stack = UIStackView(arrangedSubviews: [effectPicker, sliderRow, sensitivityRow, audioRow, backgroundRow])
         stack.axis = .vertical; stack.alignment = .fill; stack.spacing = 14
         stack.translatesAutoresizingMaskIntoConstraints = false
         settingsPanel.addSubview(stack)
@@ -114,9 +116,8 @@ final class EffectsViewController: UIViewController {
             settingsButton.bottomAnchor.constraint(equalTo: safe.bottomAnchor, constant: -14),
             settingsButton.widthAnchor.constraint(equalToConstant: 44),
             settingsButton.heightAnchor.constraint(equalToConstant: 44),
-            spectrumMeter.heightAnchor.constraint(equalToConstant: 22),
-            audioButton.widthAnchor.constraint(equalToConstant: 44),
-            audioButton.heightAnchor.constraint(equalToConstant: 44),
+            audioButton.widthAnchor.constraint(equalToConstant: 64),
+            audioButton.heightAnchor.constraint(equalToConstant: 64),
             settingsPanel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
             settingsPanel.bottomAnchor.constraint(equalTo: settingsButton.topAnchor, constant: -10),
             settingsPanel.widthAnchor.constraint(equalToConstant: min(320, UIScreen.main.bounds.width - 32)),
@@ -127,23 +128,53 @@ final class EffectsViewController: UIViewController {
         ])
     }
 
+    private func configureValue(_ label: UILabel, value: Float) {
+        label.text = String(format: "%.2f", value)
+        label.textColor = .white
+        label.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+        label.textAlignment = .right
+        label.widthAnchor.constraint(equalToConstant: 42).isActive = true
+    }
+
+    @objc private func settingsHovered(_ hover: UIHoverGestureRecognizer) {
+        pointerInSettings = hover.state == .began || hover.state == .changed
+        settingsHideTimer?.invalidate(); settingsHideTimer = nil
+        if !pointerInSettings && !settingsPanel.isHidden { scheduleSettingsHide() }
+    }
+    private func scheduleSettingsHide() {
+        settingsHideTimer?.invalidate()
+        let timer = Timer(timeInterval: 2, repeats: false) { [weak self] _ in
+            guard let self, !self.pointerInSettings else { return }
+            if self.intensitySlider.isTracking || self.sensitivitySlider.isTracking || self.presentedViewController != nil {
+                self.scheduleSettingsHide()
+            } else { self.settingsPanel.isHidden = true }
+        }
+        settingsHideTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
     @objc private func backgroundChanged() { renderer.backgroundEnabled = backgroundSwitch.isOn }
-    @objc private func toggleSettings() { settingsPanel.isHidden.toggle() }
+    @objc private func toggleSettings() {
+        settingsHideTimer?.invalidate(); settingsHideTimer = nil
+        settingsPanel.isHidden.toggle()
+    }
     @objc private func strengthChanged() {
         renderer.intensity = intensitySlider.value
+        intensityValue.text = String(format: "%.2f", intensitySlider.value)
     }
     @objc private func sensitivityChanged() {
         renderer.audioSensitivity = sensitivitySlider.value
+        sensitivityValue.text = String(format: "%.2f", sensitivitySlider.value)
     }
     private func updateAudioButton(_ enabled: Bool) {
         audioButton.isSelected = enabled
         var config = UIButton.Configuration.tinted()
-        config.image = UIImage(systemName: "waveform")
+        config.image = UIImage(systemName: enabled ? "stop.fill" : "play.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 30, weight: .medium))
         config.cornerStyle = .capsule
         config.baseForegroundColor = enabled ? UIColor(red: 0.6, green: 0.93, blue: 0.94, alpha: 1) : .white
         config.baseBackgroundColor = enabled ? UIColor(white: 0.4, alpha: 1) : .clear
         audioButton.configuration = config
-        audioButton.accessibilityLabel = "音乐律动"
+        audioButton.accessibilityLabel = enabled ? "停止音乐律动" : "播放音乐律动"
         audioButton.accessibilityValue = enabled ? "已开启" : "已关闭"
         audioButton.accessibilityHint = enabled ? "轻点关闭系统音频采集" : "轻点授权并启用系统音频采集"
     }
@@ -158,7 +189,6 @@ final class EffectsViewController: UIViewController {
         renderer.audioFeatures = .silent
         guard enable else {
             sensitivitySlider.isEnabled = false
-            spectrumMeter.values = Array(repeating: 0, count: 32)
             return
         }
         guard #available(iOS 27.0, *) else {
@@ -174,12 +204,11 @@ final class EffectsViewController: UIViewController {
             self.updateAudioButton(enabled)
             self.sensitivitySlider.isEnabled = enabled
             self.audioButton.accessibilityHint = message
-            if !enabled { self.renderer.audioFeatures = .silent; self.spectrumMeter.values = Array(repeating: 0, count: 32) }
+            if !enabled { self.renderer.audioFeatures = .silent }
         }
         capture.onFeatures = { [weak self] features in
             guard let self, self.audioSession == token, self.audioButton.isSelected else { return }
             self.renderer.audioFeatures = features
-            self.spectrumMeter.values = features.spectrum
         }
         capture.start()
     }
@@ -202,31 +231,15 @@ final class EffectsViewController: UIViewController {
         metalView.isPaused = !active
     }
 
-    @objc private func background() { active = false; updateState() }
+    @objc private func background() {
+        settingsHideTimer?.invalidate(); settingsHideTimer = nil
+        settingsPanel.isHidden = true
+        active = false; updateState()
+    }
     @objc private func foreground() { active = true; updateState() }
     deinit {
+        settingsHideTimer?.invalidate()
         audioCapture?.shutdown()
         NotificationCenter.default.removeObserver(self)
-    }
-}
-
-/// Original 32-band panel meter; independent from the fine center waveform.
-private final class SpectrumMeterView: UIView {
-    var values = [Float](repeating: 0, count: 32) { didSet { setNeedsDisplay() } }
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        backgroundColor = .clear
-        isAccessibilityElement = true
-        accessibilityLabel = "实时系统音频频谱"
-    }
-    required init?(coder: NSCoder) { fatalError("Use init(frame:)") }
-    override func draw(_ rect: CGRect) {
-        let width = bounds.width / 32
-        for index in 0..<32 {
-            let value = CGFloat(values[index])
-            let height = max(2, value * bounds.height)
-            UIColor(hue: 0.48 + CGFloat(index) / 100, saturation: 0.64, brightness: 0.94, alpha: 0.35 + value * 0.65).setFill()
-            UIBezierPath(roundedRect: CGRect(x: CGFloat(index) * width, y: (bounds.height-height)/2, width: max(1,width-1.2), height: height), cornerRadius: 0.8).fill()
-        }
     }
 }

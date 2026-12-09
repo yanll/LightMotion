@@ -3,12 +3,22 @@
     "id": "breathing-ring",
     "name": "生命光环",
     "description": "三环交织旋转，散光随音乐收放",
-    "shader": "BreathingRing"
+    "shader": "BreathingRing",
+    "ringAudio": true,
+    "centerSpectrum": true
   },
   {
     "id": "aurora",
     "name": "极光流带",
     "description": "让极光，在指尖缓缓流淌",
     "shader": "Aurora"
+  },
+  {
+    "id": "halo-3d",
+    "name": "3D光环",
+    "description": "三环呈8字波浪起伏，像陀螺般倾转环绕人物，光束随音乐闪耀",
+    "shader": "Halo3D",
+    "ringAudio": true,
+    "centerSpectrum": true
   }
 ]

@@ -127,7 +127,7 @@ class VulkanSurfaceRenderer(
         if (!audioEnabled) { spectrum.fill(0f); audioLevels.fill(0f); audioReleaseSpeed.fill(3f); audioBeat = 0f; audioDrive = 0f; return }
         val nowSeconds = now / 1e9
         val stale = latestFeatures.timestamp == 0.0 || nowSeconds-latestFeatures.timestamp > 0.25
-        val isRing = EffectCatalog.all[effectIndex].id == "breathing-ring"
+        val isRing = EffectCatalog.all[effectIndex].ringAudio
         val source = if (isRing) latestFeatures.rawLevels else latestFeatures.levels
         for (i in 0..3) {
             val target = if (isRing) ringDynamics[i].target(if (stale) 0f else source[i],audioSensitivity,delta)

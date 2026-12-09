@@ -11,7 +11,7 @@ vec3 fxBackgroundPixel(int x,int y) {
 // Center-cropped aspect fill, sampled from the same lossless PNG pixels on every platform.
 vec3 fxBackgroundColor(vec2 pixel, vec2 size, vec2 imageSize) {
     float scale=max(size.x/imageSize.x,size.y/imageSize.y);
-    vec2 source=clamp((pixel-size*0.5)/scale+imageSize*0.5-0.5,vec2(0.0),imageSize-1.0);
+    vec2 source=clamp((pixel-size*0.5)/scale+imageSize*0.5-0.5,vec2(0.0,0.0),imageSize-1.0);
     vec2 low=floor(source);
     vec2 high=min(low+1.0,imageSize-1.0);
     vec2 blend=fract(source);
@@ -25,7 +25,7 @@ vec3 fxOverBackground(vec3 effect, vec3 background) {
 }
 // Stage lights follow the PNG's aspect-fill coordinates, so resizing cannot
 // make them slide across the scenery. Only their light responds to the audio.
-vec3 fxCyberBeams(vec3 color,vec2 pixel,vec2 size,vec2 imageSize,float time,float intensity,vec4 audio,vec4 motion) {
+vec3 fxCyberBeams(vec3 color,vec2 pixel,vec2 size,vec2 imageSize,float time,float intensity,vec4 audio,vec4 motion,float haloBoost) {
     float enabled=step(0.5,motion.z);
     float level=max(audio.y,max(audio.z,audio.w));
     float beat=clamp(motion.x,0.0,1.0);
@@ -34,7 +34,7 @@ vec3 fxCyberBeams(vec3 color,vec2 pixel,vec2 size,vec2 imageSize,float time,floa
     vec2 aspect=vec2(imageSize.x/imageSize.y,1.0);
     vec2 source=((pixel-size*0.5)/scale/imageSize+0.5)*aspect;
     float aa=0.65/(scale*imageSize.y);
-    vec3 light=vec3(0.0);
+    vec3 light=vec3(0.0,0.0,0.0);
     for(int i=0;i<14;i++) {
         // Uneven, crossing diagonals sampled from the source stage, not a radial fan.
         vec2 start=vec2(0.00,0.54), end=vec2(0.30,0.78);
@@ -78,13 +78,15 @@ vec3 fxCyberBeams(vec3 color,vec2 pixel,vec2 size,vec2 imageSize,float time,floa
         float accent=smoothstep(0.16,0.70,normalized);
         // A restrained sustained light leaves enough headroom for a clear beat flash.
         float hit=beat*beat*beat;
-        float pulse=clamp(0.18*body+0.22*accent+0.90*hit,0.0,1.0);
+        float pulse=clamp(mix(0.18,0.27,haloBoost)*body
+                         +mix(0.22,0.30,haloBoost)*accent
+                         +mix(0.90,1.00,haloBoost)*hit,0.0,1.0);
         light+=tint*(core+haze)*ends*broken*glint*pulse;
     }
     // Bound the added light independently of sensitivity and beam intersections.
     // Screen blending lets beams cross the scenery, filaments and meter without opaque coverage.
     float peak=max(light.x,max(light.y,light.z));
-    light*=0.62/(0.45+peak);
+    light*=mix(0.62,0.92,haloBoost)/(0.45+peak);
     light*=0.65+0.35*clamp(intensity/1.8,0.0,1.0);
     return 1.0-(1.0-color)*(1.0-light);
 }
@@ -147,8 +149,8 @@ vec3 renderEffect(vec2 pixel, vec2 size, float time, float intensity, vec4 audio
     a=-a;
 #endif
     float aa=0.75/m;
-    vec3 col=vec3(0.0);
-    vec3 scatter=vec3(0.0);
+    vec3 col=vec3(0.0,0.0,0.0);
+    vec3 scatter=vec3(0.0,0.0,0.0);
 
     // Three separate closed contours; audio changes only their scattered light, never their shape or rotation.
     for(int i=0;i<3;i++) {
@@ -199,7 +201,7 @@ vec3 renderEffect(vec2 pixel, vec2 size, float time, float intensity, vec4 audio
     float scatterPeak=max(scatter.x,max(scatter.y,scatter.z));
     scatter*=0.65/(0.65+scatterPeak);
     col+=scatter*smoothstep(0.190,0.220,r);
-    vec3 outputColor=pow(1.0-exp(-max(col,vec3(0.0))),vec3(0.4545));
+    vec3 outputColor=pow(1.0-exp(-max(col,vec3(0.0,0.0,0.0))),vec3(0.4545,0.4545,0.4545));
     vec2 pixelCell=floor(pixel);
     float noise=fxHash(pixelCell+vec2(17.0,31.0))-fxHash(pixelCell+vec2(113.0,71.0));
     float luminance=dot(outputColor,vec3(0.2126,0.7152,0.0722));
@@ -208,13 +210,16 @@ vec3 renderEffect(vec2 pixel, vec2 size, float time, float intensity, vec4 audio
 }
 
 void main() {
- vec3 color=renderEffect(gl_FragCoord.xy,u.resolution,u.time,u.intensity,u.audio,u.motion);
+ vec2 effectPixel=gl_FragCoord.xy;
+ vec2 effectSize=u.resolution;
+ vec3 color=renderEffect(effectPixel,effectSize,u.time,u.intensity,u.audio,u.motion);
+
  if(u.background.x>0.5) {
   vec2 imageSize=vec2(bgPixels[0],bgPixels[1]);
   vec3 background=fxBackgroundColor(gl_FragCoord.xy,u.resolution,imageSize);
   color=fxOverBackground(color,background);
  }
- if(u.motion.z>0.5 && FX_CENTER_SPECTRUM!=0) color=fxSpectrumOverlay(color,gl_FragCoord.xy,u.resolution,spectrum[32+fxSpectrumIndex(gl_FragCoord.xy,u.resolution)]);
- color=fxCyberBeams(color,gl_FragCoord.xy,u.resolution,vec2(bgPixels[0],bgPixels[1]),u.time,u.intensity,u.audio,u.motion);
+ if(u.motion.z>0.5 && FX_CENTER_SPECTRUM!=0) color=fxSpectrumOverlay(color,effectPixel,effectSize,spectrum[32+fxSpectrumIndex(effectPixel,effectSize)]);
+ color=fxCyberBeams(color,gl_FragCoord.xy,u.resolution,vec2(bgPixels[0],bgPixels[1]),u.time,u.intensity,u.audio,u.motion,0.0);
  outColor=vec4(color,1);
 }

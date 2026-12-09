@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validate native artifacts and export ARM64 installers, source and checksums."""
+"""Validate native artifacts and export installers, source and checksums."""
 import argparse
 from datetime import date
 import hashlib
@@ -31,15 +31,20 @@ def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def validate_windows(path):
+def validate_windows(path, architecture):
     data = path.read_bytes()
     pe = struct.unpack_from('<I', data, 0x3c)[0]
     require(data[pe:pe+4] == b'PE\0\0', f'Invalid PE: {path}')
-    require(struct.unpack_from('<H', data, pe+4)[0] == 0xaa64, f'Not ARM64: {path}')
+    machine, magic, import_offset = {
+        'ARM64': (0xaa64, 0x20b, 120),
+        'x86': (0x14c, 0x10b, 104),
+    }[architecture]
+    require(struct.unpack_from('<H', data, pe+4)[0] == machine, f'Not {architecture}: {path}')
     sections = struct.unpack_from('<H', data, pe+6)[0]
     optional_size = struct.unpack_from('<H', data, pe+20)[0]
     optional = pe+24
-    import_rva = struct.unpack_from('<I', data, optional+120)[0]
+    require(struct.unpack_from('<H', data, optional)[0] == magic, f'Incorrect PE format: {path}')
+    import_rva = struct.unpack_from('<I', data, optional+import_offset)[0]
     table = optional+optional_size
 
     def offset(rva):
@@ -134,10 +139,16 @@ def main():
         apks = sorted((ROOT/'dist/android').glob('*.apk'))
         require(len(apks) == 2, 'Expected Debug and development Release APKs')
         checks = {p.name: validate_apk(p, effects, sdk, ndk) for p in apks}
+        expected_windows = {f'光影动效-Windows-{arch}{suffix}.exe': label
+                            for arch, label in (('arm64', 'ARM64'), ('x86', 'x86'))
+                            for suffix in ('', '-安装包')}
         windows = sorted((ROOT/'dist/windows').glob('*.exe'))
-        require(len(windows) == 2, 'Expected Windows application and installer')
+        require({path.name for path in windows} == set(expected_windows),
+                'Expected ARM64 and x86 Windows applications and installers')
         for path in windows:
-            checks[path.name] = {'architecture': 'ARM64', 'imports': validate_windows(path)}
+            architecture = expected_windows[path.name]
+            checks[path.name] = {'architecture': architecture,
+                                 'imports': validate_windows(path, architecture)}
     # ditto preserves bundle permissions. UTF-8 ZIP names also survive non-Mac transfer tools.
     target_app = out/app.name
     if target_app.exists():
@@ -165,7 +176,7 @@ def main():
     for relative in (
         'README.md', 'docs/ARCHITECTURE.md', 'docs/RELEASE.md',
         'design/effects/特效需求.md', 'design/effects/信号采集说明.md',
-        'design/effects/breathing-ring.shader', 'design/effects/aurora.shader',
+        'design/effects/breathing-ring.shader', 'design/effects/aurora.shader', 'design/effects/halo-3d.shader',
     ):
         target = out/'文档'/relative
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -176,13 +187,14 @@ def main():
     source_archive(source_zip)
     files.append(source_zip)
     manifest = {
-        'version': VERSION, 'platform': args.platform, 'date': date.today().isoformat(), 'project': str(ROOT), 'architecture': 'ARM64',
+        'version': VERSION, 'platform': args.platform, 'date': date.today().isoformat(), 'project': str(ROOT),
+        'architecture': 'ARM64 (macOS, Android); ARM64 and x86 (Windows)' if windows else 'ARM64',
         'effects': effects, 'validation': checks,
         'macos': 'Ad-hoc signed. This export verifies bundle version, ARM64 architecture, current Metal resources, signature and ZIP permissions. Runtime verification status is recorded in docs/RELEASE.md.',
         'audio_dsp_tests': 'Tests cover 44.1/48/96 kHz bands, spectrum, onset, sustained tones, silence, invalid PCM, anti-phase stereo and 48-byte Metal ABI. This exporter does not run tests; see docs/RELEASE.md for recorded results.',
         'system_audio': 'Core Audio private process tap; macOS 14.2+; local analysis only. Permission and real captured audio not yet verified.',
         'android': 'Current Debug and development-signed Release APKs validated and included. Audio capture is not implemented; device runtime verification pending.' if apks else 'Not included in this macOS-only export. Audio capture is not implemented.',
-        'windows': 'Current ARM64 application and per-user installer validated and included. Audio capture is not implemented; device runtime verification pending.' if windows else 'Not included in this macOS-only export. Audio capture is not implemented.',
+        'windows': 'Current ARM64 and x86 applications and per-user installers validated and included. Audio capture is not implemented; device runtime verification pending.' if windows else 'Not included in this macOS-only export. Audio capture is not implemented.',
         'ios': 'Not included by this exporter. The separately supplied unsigned device xcarchive requires Apple development signing and a provisioning profile before an installable IPA can be exported.',
         'performance': 'No measured frame-time results yet.',
         'superseded': ['光影动效-macOS-arm64.pkg (old version; excluded from this release)'],

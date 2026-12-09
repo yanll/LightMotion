@@ -13,7 +13,7 @@ float3 fxBackgroundPixel(int x,int y) {
 // Center-cropped aspect fill, sampled from the same lossless PNG pixels on every platform.
 float3 fxBackgroundColor(float2 pixel, float2 size, float2 imageSize) {
     float scale=max(size.x/imageSize.x,size.y/imageSize.y);
-    float2 source=clamp((pixel-size*0.5)/scale+imageSize*0.5-0.5,float2(0.0),imageSize-1.0);
+    float2 source=clamp((pixel-size*0.5)/scale+imageSize*0.5-0.5,float2(0.0,0.0),imageSize-1.0);
     float2 low=floor(source);
     float2 high=min(low+1.0,imageSize-1.0);
     float2 blend=frac(source);
@@ -27,7 +27,7 @@ float3 fxOverBackground(float3 effect, float3 background) {
 }
 // Stage lights follow the PNG's aspect-fill coordinates, so resizing cannot
 // make them slide across the scenery. Only their light responds to the audio.
-float3 fxCyberBeams(float3 color,float2 pixel,float2 size,float2 imageSize,float time,float intensity,float4 audio,float4 motion) {
+float3 fxCyberBeams(float3 color,float2 pixel,float2 size,float2 imageSize,float time,float intensity,float4 audio,float4 motion,float haloBoost) {
     float enabled=step(0.5,motion.z);
     float level=max(audio.y,max(audio.z,audio.w));
     float beat=clamp(motion.x,0.0,1.0);
@@ -36,7 +36,7 @@ float3 fxCyberBeams(float3 color,float2 pixel,float2 size,float2 imageSize,float
     float2 aspect=float2(imageSize.x/imageSize.y,1.0);
     float2 source=((pixel-size*0.5)/scale/imageSize+0.5)*aspect;
     float aa=0.65/(scale*imageSize.y);
-    float3 light=float3(0.0);
+    float3 light=float3(0.0,0.0,0.0);
     for(int i=0;i<14;i++) {
         // Uneven, crossing diagonals sampled from the source stage, not a radial fan.
         float2 start=float2(0.00,0.54), end=float2(0.30,0.78);
@@ -80,13 +80,15 @@ float3 fxCyberBeams(float3 color,float2 pixel,float2 size,float2 imageSize,float
         float accent=smoothstep(0.16,0.70,normalized);
         // A restrained sustained light leaves enough headroom for a clear beat flash.
         float hit=beat*beat*beat;
-        float pulse=clamp(0.18*body+0.22*accent+0.90*hit,0.0,1.0);
+        float pulse=clamp(lerp(0.18,0.27,haloBoost)*body
+                         +lerp(0.22,0.30,haloBoost)*accent
+                         +lerp(0.90,1.00,haloBoost)*hit,0.0,1.0);
         light+=tint*(core+haze)*ends*broken*glint*pulse;
     }
     // Bound the added light independently of sensitivity and beam intersections.
     // Screen blending lets beams cross the scenery, filaments and meter without opaque coverage.
     float peak=max(light.x,max(light.y,light.z));
-    light*=0.62/(0.45+peak);
+    light*=lerp(0.62,0.92,haloBoost)/(0.45+peak);
     light*=0.65+0.35*clamp(intensity/1.8,0.0,1.0);
     return 1.0-(1.0-color)*(1.0-light);
 }
@@ -149,8 +151,8 @@ float3 renderEffect(float2 pixel, float2 size, float time, float intensity, floa
     a=-a;
 #endif
     float aa=0.75/m;
-    float3 col=float3(0.0);
-    float3 scatter=float3(0.0);
+    float3 col=float3(0.0,0.0,0.0);
+    float3 scatter=float3(0.0,0.0,0.0);
 
     // Three separate closed contours; audio changes only their scattered light, never their shape or rotation.
     for(int i=0;i<3;i++) {
@@ -201,7 +203,7 @@ float3 renderEffect(float2 pixel, float2 size, float time, float intensity, floa
     float scatterPeak=max(scatter.x,max(scatter.y,scatter.z));
     scatter*=0.65/(0.65+scatterPeak);
     col+=scatter*smoothstep(0.190,0.220,r);
-    float3 outputColor=pow(1.0-exp(-max(col,float3(0.0))),float3(0.4545));
+    float3 outputColor=pow(1.0-exp(-max(col,float3(0.0,0.0,0.0))),float3(0.4545,0.4545,0.4545));
     float2 pixelCell=floor(pixel);
     float noise=fxHash(pixelCell+float2(17.0,31.0))-fxHash(pixelCell+float2(113.0,71.0));
     float luminance=dot(outputColor,float3(0.2126,0.7152,0.0722));
@@ -210,12 +212,15 @@ float3 renderEffect(float2 pixel, float2 size, float time, float intensity, floa
 }
 
 float4 PSMain(VertexOut v) : SV_TARGET {
- float3 color=renderEffect(v.position.xy,resolution,time,intensity,float4(0.0,0.0,0.0,0.0),float4(0.0,0.0,0.0,0.0));
+ float2 effectPixel=v.position.xy;
+ float2 effectSize=resolution;
+ float3 color=renderEffect(effectPixel,effectSize,time,intensity,float4(0.0,0.0,0.0,0.0),float4(0.0,0.0,0.0,0.0));
+
  if(background.x>0.5) {
   float2 imageSize=float2(bgPixels[0],bgPixels[1]);
   float3 backdrop=fxBackgroundColor(v.position.xy,resolution,imageSize);
   color=fxOverBackground(color,backdrop);
  }
- color=fxCyberBeams(color,v.position.xy,resolution,float2(bgPixels[0],bgPixels[1]),time,intensity,float4(0.0,0.0,0.0,0.0),float4(0.0,0.0,0.0,0.0));
+ color=fxCyberBeams(color,v.position.xy,resolution,float2(bgPixels[0],bgPixels[1]),time,intensity,float4(0.0,0.0,0.0,0.0),float4(0.0,0.0,0.0,0.0),0.0);
  return float4(color,1);
 }

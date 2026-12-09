@@ -1,0 +1,283 @@
+#version 450
+#define FX_PIXEL_Y_DOWN 0
+layout(push_constant) uniform Params { vec2 resolution; float time; float intensity; vec4 audio; vec4 motion; vec4 background; } u;
+layout(set=0,binding=0,std430) readonly buffer BackgroundPixels { uint bgPixels[]; };
+layout(set=0,binding=1,std430) readonly buffer SpectrumValues { float spectrum[]; };
+layout(location=0) out vec4 outColor;
+vec3 fxBackgroundPixel(int x,int y) {
+ uint rgba=bgPixels[2+y*bgPixels[0]+x];
+ return vec3(float(rgba&255u),float((rgba>>8)&255u),float((rgba>>16)&255u))/255.0;
+}
+// Center-cropped aspect fill, sampled from the same lossless PNG pixels on every platform.
+vec3 fxBackgroundColor(vec2 pixel, vec2 size, vec2 imageSize) {
+    float scale=max(size.x/imageSize.x,size.y/imageSize.y);
+    vec2 source=clamp((pixel-size*0.5)/scale+imageSize*0.5-0.5,vec2(0.0,0.0),imageSize-1.0);
+    vec2 low=floor(source);
+    vec2 high=min(low+1.0,imageSize-1.0);
+    vec2 blend=fract(source);
+    vec3 top=mix(fxBackgroundPixel(int(low.x),int(low.y)),fxBackgroundPixel(int(high.x),int(low.y)),blend.x);
+    vec3 bottom=mix(fxBackgroundPixel(int(low.x),int(high.y)),fxBackgroundPixel(int(high.x),int(high.y)),blend.x);
+    return mix(top,bottom,blend.y);
+}
+vec3 fxOverBackground(vec3 effect, vec3 background) {
+    // Screen blending leaves the original image visible through black regions and preserves bright ring lines.
+    return 1.0-(1.0-effect)*(1.0-background);
+}
+// Stage lights follow the PNG's aspect-fill coordinates, so resizing cannot
+// make them slide across the scenery. Only their light responds to the audio.
+vec3 fxCyberBeams(vec3 color,vec2 pixel,vec2 size,vec2 imageSize,float time,float intensity,vec4 audio,vec4 motion,float haloBoost) {
+    float enabled=step(0.5,motion.z);
+    float level=max(audio.y,max(audio.z,audio.w));
+    float beat=clamp(motion.x,0.0,1.0);
+    if(enabled<0.5 || max(level,beat)<0.001) return color;
+    float scale=max(size.x/imageSize.x,size.y/imageSize.y);
+    vec2 aspect=vec2(imageSize.x/imageSize.y,1.0);
+    vec2 source=((pixel-size*0.5)/scale/imageSize+0.5)*aspect;
+    float aa=0.65/(scale*imageSize.y);
+    vec3 light=vec3(0.0,0.0,0.0);
+    for(int i=0;i<14;i++) {
+        // Uneven, crossing diagonals sampled from the source stage, not a radial fan.
+        vec2 start=vec2(0.00,0.54), end=vec2(0.30,0.78);
+        vec3 tint=vec3(0.30,0.12,1.0);
+        if(i==1) { start=vec2(0.00,0.71); end=vec2(0.31,0.97); tint=vec3(0.12,1.0,0.30); }
+        if(i==2) { start=vec2(0.02,0.98); end=vec2(0.24,0.42); tint=vec3(0.85,0.09,0.65); }
+        if(i==3) { start=vec2(0.24,0.77); end=vec2(0.43,0.44); tint=vec3(0.08,0.63,1.0); }
+        if(i==4) { start=vec2(0.07,0.00); end=vec2(0.40,0.67); tint=vec3(0.10,1.0,0.46); }
+        if(i==5) { start=vec2(0.52,0.65); end=vec2(0.81,0.00); tint=vec3(0.77,0.08,1.0); }
+        if(i==6) { start=vec2(0.63,0.31); end=vec2(0.70,0.00); tint=vec3(0.45,0.10,1.0); }
+        if(i==7) { start=vec2(0.61,0.56); end=vec2(0.86,0.03); tint=vec3(0.12,1.0,0.48); }
+        if(i==8) { start=vec2(0.72,0.69); end=vec2(1.00,0.53); tint=vec3(0.92,0.10,0.62); }
+        if(i==9) { start=vec2(0.65,0.97); end=vec2(1.00,0.71); tint=vec3(0.10,1.0,0.42); }
+        // Central diagonals survive the narrow source crop on phones.
+        if(i==10) { start=vec2(0.28,0.10); end=vec2(0.62,0.76); tint=vec3(0.08,0.65,1.0); }
+        if(i==11) { start=vec2(0.75,0.09); end=vec2(0.40,0.80); tint=vec3(0.10,1.0,0.42); }
+        if(i==12) { start=vec2(0.49,0.55); end=vec2(0.60,0.02); tint=vec3(0.30,0.22,1.0); }
+        if(i==13) { start=vec2(0.44,0.98); end=vec2(0.62,0.38); tint=vec3(0.85,0.10,0.65); }
+        start*=aspect; end*=aspect;
+        vec2 segment=end-start;
+        float along=dot(source-start,segment)/dot(segment,segment);
+        if(along<=0.0 || along>=1.0) continue;
+        vec2 normal=vec2(-segment.y,segment.x)/length(segment);
+        float offset=dot(source-start-segment*along,normal);
+        // Reject most fragments before evaluating the fine irregularity and glow.
+        if(abs(offset)>0.052) continue;
+        float seed=float(i)*2.173;
+        float bend=sin(along*19.0+seed)*0.00065+sin(along*53.0-seed)*0.00030;
+        float distance=abs(offset-bend);
+        float width=0.0048+0.0021*(0.5+0.5*sin(along*28.0+seed));
+        float core=exp(-distance*distance/(width*width+aa*aa));
+        float haze=exp(-distance/0.0095)*0.30;
+        float ends=smoothstep(0.0,0.08,along)*(1.0-smoothstep(0.88,1.0,along));
+        float broken=0.45+0.55*pow(0.5+0.5*sin(along*36.0+seed),2.0);
+        float glint=0.85+0.15*sin(along*11.0-time*1.1+seed);
+        float band=audio.y;
+        if(i==0 || i==3 || i==6 || i==9) band=audio.w;
+        else if(i==2 || i==5 || i==8) band=audio.z;
+        float normalized=clamp(band/1.35,0.0,1.0);
+        float body=smoothstep(0.02,0.65,normalized);
+        float accent=smoothstep(0.16,0.70,normalized);
+        // A restrained sustained light leaves enough headroom for a clear beat flash.
+        float hit=beat*beat*beat;
+        float pulse=clamp(mix(0.18,0.27,haloBoost)*body
+                         +mix(0.22,0.30,haloBoost)*accent
+                         +mix(0.90,1.00,haloBoost)*hit,0.0,1.0);
+        light+=tint*(core+haze)*ends*broken*glint*pulse;
+    }
+    // Bound the added light independently of sensitivity and beam intersections.
+    // Screen blending lets beams cross the scenery, filaments and meter without opaque coverage.
+    float peak=max(light.x,max(light.y,light.z));
+    light*=mix(0.62,0.92,haloBoost)/(0.45+peak);
+    light*=0.65+0.35*clamp(intensity/1.8,0.0,1.0);
+    return 1.0-(1.0-color)*(1.0-light);
+}
+// Fine center waveform: 256 real FFT bands, rotated clockwise 270 degrees.
+// Frequency runs from bottom to top; the panel meter keeps its original layout.
+vec2 fxSpectrumPosition(vec2 pixel,vec2 size) {
+    vec2 p=(pixel-size*0.5)/min(size.x,size.y);
+    return vec2(-p.y,p.x);
+}
+int fxSpectrumIndex(vec2 pixel,vec2 size) {
+    return int(clamp(floor((fxSpectrumPosition(pixel,size).x+0.17)/0.34*256.0),0.0,255.0));
+}
+vec3 fxSpectrumOverlay(vec3 color,vec2 pixel,vec2 size,float level) {
+    float m=min(size.x,size.y);
+    vec2 p=fxSpectrumPosition(pixel,size);
+    if(abs(p.x)>0.17 || abs(p.y)>0.075) return color;
+    float coordinate=(p.x+0.17)/0.34*256.0;
+    float taper=pow(max(0.0,1.0-abs(fract(coordinate)-0.5)*2.0),0.6);
+    // Gentle frequency equalization, independent from the panel meter and ring scatter.
+    // Do not normalize each frame to its loudest bin: sustained bass must retain headroom.
+    float frequencyPosition=clamp(coordinate/256.0,0.0,1.0);
+    float equalizer=mix(0.62,0.78,smoothstep(0.17,0.55,frequencyPosition));
+    equalizer=mix(equalizer,0.92,smoothstep(0.65,0.90,frequencyPosition));
+    float signal=smoothstep(0.035,0.98,clamp(level,0.0,1.0)*equalizer*0.94);
+    float response=pow(signal,1.35);
+    float edge=1.0-smoothstep(0.145,0.17,abs(p.x));
+    float height=0.0004+0.072*response*(0.35+0.65*taper)*edge;
+    float vertical=abs(p.y)/max(height,0.0001);
+    float coverage=1.0-smoothstep(height-0.65/m,height+0.65/m,abs(p.y));
+    vec3 warm=mix(vec3(1.0,0.92,0.04),vec3(1.0,0.27,0.015),smoothstep(0.15,1.0,vertical));
+    vec3 cool=mix(vec3(0.88,1.0,0.03),vec3(0.12,0.85,0.38),smoothstep(0.12,1.0,vertical));
+    // Rotating the original overlay places warm peaks on the left, cool on the right.
+    vec3 waveform=p.y<0.0?warm:cool;
+    float alpha=coverage*(0.7+response*0.25);
+    return mix(color,waveform,alpha);
+}
+#define FX_CENTER_SPECTRUM 1
+float fxHash(vec2 p) {
+    return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);
+}
+vec3 fxPalette(float phase) {
+    return 0.54+0.46*cos(6.2831853*(vec3(0.0,0.34,0.67)+phase));
+}
+vec3 fxFinish(vec3 light) {
+    return pow(1.0-exp(-max(light,vec3(0.0,0.0,0.0))),vec3(0.4545,0.4545,0.4545));
+}
+// A local expanding impulse, driven by a detected onset rather than random time.
+vec3 fxShockwave(float r, float origin, float beat, vec3 color) {
+    float radius=origin+(1.0-beat)*0.23;
+    return color*exp(-abs(r-radius)/0.0024)*beat*beat*0.72;
+}
+
+// Source-image coordinates keep the floating ring registered to the guitarist
+// under the same aspect-fill crop as the stage, including portrait viewports.
+vec2 fxHalo3DPosition(vec2 pixel,vec2 size,vec2 imageSize) {
+    float scale=max(size.x/imageSize.x,size.y/imageSize.y);
+    vec2 source=(pixel-size*0.5)/scale+imageSize*0.5;
+    vec2 anchor=imageSize*vec2(0.5,0.785);
+    float sceneSize=scale*imageSize.y;
+    return (source-anchor)*scale+vec2(sceneSize*0.5,sceneSize*0.5);
+}
+
+// A small silhouette profile covers only the rear arc at the person's waist.
+// It is evaluated in source-image coordinates, never stretched screen space.
+float fxHalo3DVisibility(vec2 pixel,vec2 size,vec2 imageSize,float backgroundVisible) {
+    if(backgroundVisible<0.5) return 1.0;
+    float scale=max(size.x/imageSize.x,size.y/imageSize.y);
+    vec2 uv=((pixel-size*0.5)/scale+imageSize*0.5)/imageSize;
+    float rear=1.0-smoothstep(0.783,0.787,uv.y);
+    float left=mix(0.475,0.471,smoothstep(0.737,0.775,uv.y));
+    float right=mix(0.519,0.523,smoothstep(0.737,0.780,uv.y));
+    float aa=0.75/(imageSize.x*scale);
+    float body=smoothstep(left-aa,left+aa,uv.x)*(1.0-smoothstep(right-aa,right+aa,uv.x));
+    body*=smoothstep(0.724,0.737,uv.y)*(1.0-smoothstep(0.800,0.815,uv.y));
+    return 1.0-body*rear;
+}
+
+vec3 renderEffect(vec2 pixel,vec2 size,float time,float intensity,vec4 audio,vec4 motion) {
+    float m=min(size.x,size.y);
+    vec2 p=(pixel-size*0.5)/m;
+    // Invert a pinhole projection for each slowly precessing ring. A second
+    // harmonic lifts alternating quarters, so the contour undulates like an
+    // unstable spinning top while remaining a closed loop around the player.
+    float perspective=0.70;
+    if(abs(p.x)>0.52 || abs(p.y)>0.23) return vec3(0.0,0.0,0.0);
+    float t=time;
+    float aa=0.75/m;
+    vec3 col=vec3(0.0,0.0,0.0);
+    vec3 scatter=vec3(0.0,0.0,0.0);
+    float centerRadius=1.0;
+
+    for(int i=0;i<3;i++) {
+        float f=float(i);
+        float band=audio.y;
+        if(i==1) band=audio.z;
+        else if(i==2) band=audio.w;
+        band=clamp(band,0.0,1.35)/1.35;
+        float drive=smoothstep(0.06,0.96,band);
+        float pulse=drive*0.88+pow(clamp(motion.x,0.0,1.0),3.0)*0.12;
+
+        float phaseOffset=f*2.0943951;
+        float tilt=0.125+0.045*sin(t*0.65+f*0.62);
+        float sideTilt=0.095*sin(t*0.82+0.45+f*0.37);
+        float q=p.y-sideTilt*p.x;
+        float denominator=tilt+perspective*q;
+        float z=clamp(q/denominator,-0.40,0.40);
+        // The shallow wave keeps this projection single-valued. Fixed-point
+        // steps recover the raised/lowered world-space contour.
+        // Limit the solve to the ring's world-space neighborhood so rays near
+        // the horizon cannot fold back into a false distant arc.
+        float height=0.0;
+        for(int step=0;step<5;step++) {
+            float wStep=1.0-perspective*z;
+            float angle=atan(-z,p.x*wStep);
+            height=(0.0045+0.0007*sin(t*0.66+f))*sin(2.0*angle-t*0.90+phaseOffset);
+            z=clamp((q-height)/denominator,-0.40,0.40);
+        }
+        float depthFade=1.0-smoothstep(0.31,0.39,abs((q-height)/denominator));
+        if(depthFade<=0.0) continue;
+        float w=1.0-perspective*z;
+        vec2 plane=vec2(p.x*w,-z);
+        float r=length(plane);
+        centerRadius=min(centerRadius,r);
+        float a=atan(plane.y,plane.x);
+        // Account for both pitch and side tilt when turning world-space
+        // radial width into a thin, antialiased line on screen.
+        float dzdy=w*w/tilt;
+        float dzdx=-sideTilt*dzdy;
+        vec2 radialGradient=vec2(
+            (plane.x*(w-p.x*perspective*dzdx)+z*dzdx)/max(r,0.0001),
+            (plane.x*(-p.x*perspective*dzdy)+z*dzdy)/max(r,0.0001));
+        float distanceScale=1.0/max(length(radialGradient),0.0001);
+        float projectedScale=1.0/w;
+        float rotationSpeed=0.044;
+        if(i==1) rotationSpeed=0.064;
+        else if(i==2) rotationSpeed=0.032;
+        float ringAngle=a+t*rotationSpeed;
+        float idleWave=(0.0084+0.0014*sin(t*1.25+phaseOffset))*sin(ringAngle*3.0+phaseOffset)
+                      +(0.0056+0.0010*sin(t*0.92-phaseOffset))*sin(ringAngle*7.0+phaseOffset*1.7)
+                      +(0.0036+0.0006*sin(t*1.48+phaseOffset))*sin(ringAngle*11.0-phaseOffset*0.6);
+        float figureEight=0.014*sin(2.0*a+t*0.70+phaseOffset);
+        float radialOffset=r-0.244-idleWave-figureEight;
+        if(abs(radialOffset)>0.18) continue;
+        float d=abs(radialOffset)*distanceScale;
+
+        float huePhase=ringAngle/6.2831853+0.065*sin(ringAngle*3.0)+f*0.055;
+        vec3 color=fxPalette(huePhase+0.04);
+        color=color*color;
+        float luminance=dot(color,vec3(0.2126,0.7152,0.0722));
+        color*=0.72/max(luminance,0.001);
+
+        float core=exp(-pow(d/(0.00040*projectedScale+aa*0.6),2.0));
+        float filament=exp(-d/(0.0008*projectedScale+aa*0.65));
+        float tightGlow=exp(-d/(0.0034*projectedScale));
+        float energy=intensity*(0.94+0.06*(0.5+0.5*sin(t*1.05)));
+        // Match the life ring's scattered light in world space: it follows
+        // the same perspective plane and remains narrow at the distant edge.
+        float scatterWidth=(0.001+(radialOffset<0.0?0.012:0.040)*pulse)*distanceScale;
+        float scatterFade=1.0-smoothstep(0.12,0.18,abs(radialOffset));
+        float scatteredGlow=exp(-d/max(scatterWidth,0.00001))*scatterFade*1.5*pow(pulse,1.15);
+        col+=color*(core*1.65+filament*1.10+tightGlow*0.18)*energy*depthFade;
+        scatter+=color*scatteredGlow*energy*depthFade;
+    }
+
+    col*=smoothstep(0.190,0.207,centerRadius);
+    float scatterPeak=max(scatter.x,max(scatter.y,scatter.z));
+    scatter*=0.65/(0.65+scatterPeak);
+    col+=scatter*smoothstep(0.190,0.220,centerRadius);
+    vec3 outputColor=pow(1.0-exp(-max(col,vec3(0.0,0.0,0.0))),vec3(0.4545,0.4545,0.4545));
+    vec2 pixelCell=floor(pixel);
+    float noise=fxHash(pixelCell+vec2(17.0,31.0))-fxHash(pixelCell+vec2(113.0,71.0));
+    float luminance=dot(outputColor,vec3(0.2126,0.7152,0.0722));
+    float ditherStrength=smoothstep(0.006,0.12,luminance);
+    return clamp(outputColor+noise*(ditherStrength/255.0),0.0,1.0);
+}
+
+void main() {
+ vec2 effectPixel=gl_FragCoord.xy;
+ vec2 effectSize=u.resolution;
+ effectPixel=fxHalo3DPosition(gl_FragCoord.xy,u.resolution,vec2(bgPixels[0],bgPixels[1]));
+ float haloSize=max(u.resolution.x/float(bgPixels[0]),u.resolution.y/float(bgPixels[1]))*float(bgPixels[1]);
+ effectSize=vec2(haloSize,haloSize);
+ vec3 color=renderEffect(effectPixel,effectSize,u.time,u.intensity,u.audio,u.motion);
+ color*=fxHalo3DVisibility(gl_FragCoord.xy,u.resolution,vec2(bgPixels[0],bgPixels[1]),u.background.x);
+
+ if(u.background.x>0.5) {
+  vec2 imageSize=vec2(bgPixels[0],bgPixels[1]);
+  vec3 background=fxBackgroundColor(gl_FragCoord.xy,u.resolution,imageSize);
+  color=fxOverBackground(color,background);
+ }
+ if(u.motion.z>0.5 && FX_CENTER_SPECTRUM!=0) color=fxSpectrumOverlay(color,effectPixel,effectSize,spectrum[32+fxSpectrumIndex(effectPixel,effectSize)]);
+ color=fxCyberBeams(color,gl_FragCoord.xy,u.resolution,vec2(bgPixels[0],bgPixels[1]),u.time,u.intensity,u.audio,u.motion,1.0);
+ outColor=vec4(color,1);
+}

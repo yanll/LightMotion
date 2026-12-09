@@ -1,7 +1,7 @@
 // Center-cropped aspect fill, sampled from the same lossless PNG pixels on every platform.
 float3 fxBackgroundColor(float2 pixel, float2 size, float2 imageSize) {
     float scale=max(size.x/imageSize.x,size.y/imageSize.y);
-    float2 source=clamp((pixel-size*0.5)/scale+imageSize*0.5-0.5,float2(0.0),imageSize-1.0);
+    float2 source=clamp((pixel-size*0.5)/scale+imageSize*0.5-0.5,float2(0.0,0.0),imageSize-1.0);
     float2 low=floor(source);
     float2 high=min(low+1.0,imageSize-1.0);
     float2 blend=fract(source);

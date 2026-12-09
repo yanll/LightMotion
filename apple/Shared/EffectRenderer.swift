@@ -163,9 +163,9 @@ final class EffectRenderer: NSObject, MTKViewDelegate {
         }
         guard running else { return }
         let stale = ProcessInfo.processInfo.systemUptime - audioFeatures.timestamp > 0.25
-        let source = effect.id == "breathing-ring" ? audioFeatures.rawLevels : audioFeatures.levels
+        let source = effect.ringAudio ? audioFeatures.rawLevels : audioFeatures.levels
         for i in 0..<4 {
-            if effect.id == "breathing-ring" {
+            if effect.ringAudio {
                 let target = ringDynamics[i].target(level: stale ? 0 : source[i], sensitivity: audioSensitivity, delta: delta)
                 audioLevels[i] = RingLightResponse.follow(audioLevels[i], target: target, delta: delta, releaseSpeed: &audioReleaseSpeed[i])
             } else {
@@ -174,12 +174,12 @@ final class EffectRenderer: NSObject, MTKViewDelegate {
                 audioLevels[i] += (target - audioLevels[i]) * (1 - exp(-delta / 0.028))
             }
         }
-        let beat = effect.id == "breathing-ring"
+        let beat = effect.ringAudio
             ? RingLightDynamics.gain(audioFeatures.beat, sensitivity: audioSensitivity)
             : min(1, audioFeatures.beat * audioSensitivity)
         audioBeat = stale ? audioBeat * exp(-delta / 0.13) : beat
         for i in 0..<32 {
-            if effect.id == "breathing-ring" {
+            if effect.ringAudio {
                 spectrum[i] = stale ? 0 : audioFeatures.spectrum[i]
             } else {
                 let target = stale ? 0 : min(1.25, audioFeatures.spectrum[i] * audioSensitivity)

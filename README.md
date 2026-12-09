@@ -1,19 +1,20 @@
 # 光影动效 / LUMA
 
-更新日期：2026-12-08。原生 GPU 光影视觉应用，当前构建均为 ARM64；macOS 版本为 0.3.0，Android、Windows 和 iOS 版本为 0.2.0。
+更新日期：2026-12-09。原生 GPU 光影视觉应用；macOS、Android、iOS 构建为 ARM64，Windows 另有 x86 版本。macOS 版本为 0.3.0，Android、Windows 和 iOS 版本为 0.2.0。
 
 | 特效 | 独立源码 | 当前画面 |
 | --- | --- | --- |
 | 生命光环 | [`breathing-ring.shader`](design/effects/breathing-ring.shader) | 三条闭合的渐变波环交织，亮度一致、中心留黑、散光随音乐大幅收放；分别以各自固定的慢速顺时针旋转 |
+| 3D光环 | [`halo-3d.shader`](design/effects/halo-3d.shader) | 三条透视彩虹环以双叶波浪起伏并缓慢倾转，像失稳陀螺般环绕人物；后半圈受人物遮挡，音频光束更明亮 |
 | 极光流带 | [`aurora.shader`](design/effects/aurora.shader) | 六层流动极光、细亮曲线和柔和光幕；当前仍有深色底光，尚未完全满足纯黑背景要求 |
 
-主页面显示特效、背景图片和左下角设置图标；默认打开即播放，没有暂停按钮。面板依次排列效果选择、光强、灵敏度、音乐律动图标开关、“显示背景”和原 32 段频谱，不显示小字提示。macOS / iOS / Android 提供灵敏度和 32 段面板频谱。画面由 GPU 实时计算，背景使用 `design/imgs/bg.png`。
+主页面显示特效、背景图片和左下角三点设置图标；默认打开即播放动画。面板去掉“设置”标题与“音乐律动”文字，使用大号播放／停止按钮启用或关闭音频响应，光强和灵敏度旁显示两位小数。鼠标离开面板 2 秒后自动隐藏，返回或拖动控件时取消隐藏；触屏保留点击交互。macOS / iOS / Android 提供灵敏度和 32 段面板频谱。画面由 GPU 实时计算，背景使用 `design/imgs/bg.png`。
 
 应用图标采用近黑色底板和**单条连续彩虹光环**，带轻微波纹、细亮线芯和柔和光晕，中心留空。图标与页面内的三环特效分别维护。
 
 ## 文档导航
 
-- [特效需求与实现记录](design/effects/特效需求.md)：通用视觉要求、两种效果、图标要求和待验收项。
+- [特效需求与实现记录](design/effects/特效需求.md)：通用视觉要求、三种效果、图标要求和待验收项。
 - [信号采集说明](design/effects/信号采集说明.md)：平台能力、采集流程、分析指标、信号映射及调校参数。
 - [架构说明](docs/ARCHITECTURE.md)：模块职责、着色器契约、线程和资源生命周期。
 - [打包与交付记录](docs/RELEASE.md)：当前文件清单、签名状态、校验结果和重建方式。
@@ -24,8 +25,8 @@
 | --- | --- | --- | --- |
 | macOS | macOS 13+，AppKit + Metal | `.app` 和 ZIP，ad-hoc 签名 | 系统输出采集需要 macOS 14.2+，默认关闭 |
 | Android | Android 8.0+ / API 26，Vulkan 1.0.3+ | Debug APK、开发密钥签名的 Release APK | Android 10+ 可通过屏幕共享授权分析系统播放音频 |
-| Windows | Windows on ARM，支持 D3D12 的 GPU | ARM64 应用 EXE 和按当前用户安装的 EXE | 尚未接入采集，播放基础动画 |
-| iOS | iOS 16+，UIKit + Metal | Personal Team 开发签名 IPA（build 22） | iOS 27+ 通过系统屏幕共享授权分析播放音频；旧系统播放基础动画 |
+| Windows | Windows ARM64 或 32 位 x86，支持 D3D12 的 GPU | 两种架构的应用 EXE 和按当前用户安装的 EXE | 尚未接入采集，播放基础动画 |
+| iOS | iOS 16+，UIKit + Metal | Personal Team 开发签名 IPA（build 23） | iOS 27+ 通过系统屏幕共享授权分析播放音频；旧系统播放基础动画 |
 
 Android 使用 compileSdk / targetSdk 36。显示名为“光影动效”，工程名为 `LightMotion`。
 
@@ -35,7 +36,9 @@ Android 使用 compileSdk / targetSdk 36。显示名为“光影动效”，工�
 
 ## 使用
 
-点击左下角设置图标，切换“生命光环”或“极光流带”，调整光强。默认勾选“显示背景”，图片居中等比铺满；取消勾选后恢复黑底，启用音乐律动时，图中的斜向赛博光束会叠加随音频明显收放、重拍提亮的稀疏光线，可与人物、光环和中央频谱重叠交叉；关闭背景只隐藏图片，黑底仍显示音乐光束，光环形状保持原样。光强范围为 0.3–1.8；macOS 默认 1.8，其他平台默认 1.0。
+桌面窗口沿用系统快捷键。macOS 在“窗口”菜单提供系统填满、全屏、最小化、关闭与缩放；Windows 保留系统最大化／最小化、关闭和窗口菜单行为。播放／停止按钮只控制音乐响应和音频采集，动画持续播放。Windows 尚未接入系统音频采集，该按钮保持禁用。
+
+点击左下角设置图标，切换“生命光环”、“3D光环”或“极光流带”，调整光强。默认勾选“显示背景”，图片居中等比铺满；取消勾选后恢复黑底，启用音乐律动时，图中的斜向赛博光束会叠加随音频明显收放、重拍提亮的稀疏光线，可与人物、光环和中央频谱重叠交叉；关闭背景只隐藏图片，黑底仍显示音乐光束，光环形状保持原样。光强范围为 0.3–1.8；macOS 默认 1.8，其他平台默认 1.0。
 
 设置面板背景目标为 50% 不透明度。Apple 与 Android 使用约 0.5 的背景 alpha；Windows 当前以 `128/255` 设置整个面板的 alpha，控件也会一起变透明，和仅背景透明的目标仍有差异。
 
@@ -43,7 +46,7 @@ Android 使用 compileSdk / targetSdk 36。显示名为“光影动效”，工�
 
 Android 10+ 在设置面板点击“音乐律动”波形图标，先允许录音，再确认系统屏幕共享。Android 会显示前台服务通知；再次关闭开关即可结束共享和采集。系统只提供允许捕获的应用回放音频，因此部分应用或受保护内容可能没有动态响应。
 
-生命光环的旋转、基础直径和波形不随音乐改变。低、中、高频分别让对应环线周围的散光从零到大范围扩散；先均衡持续响度与短时起伏，再快速展开、加速收回；内侧散光范围受限，关闭背景后中央频谱以外区域保持黑色，线芯保持清晰稳定。线圈中央采用参考风格的细密黄橙 / 黄绿波形，256 段独立频谱沿垂直轴排列，整体顺时针旋转 270°，左右展开尖峰，快速收放，灵敏度可调；中低频适当衰减并用保留动态余量的曲线控制高度，避免持续顶满；面板保留原 32 段频谱与原配色、平滑。关闭音乐律动时隐藏中央波形。极光流带通过低频增强起伏，中高频驱动细纹与亮点，整体能量及鼓点增强亮度和扫光。
+生命光环的旋转、基础直径和波形不随音乐改变。低、中、高频分别让对应环线周围的散光从零到大范围扩散；先均衡持续响度与短时起伏，再快速展开、加速收回；内侧散光范围受限，关闭背景后中央频谱以外区域保持黑色，线芯保持清晰稳定。线圈中央采用参考风格的细密黄橙 / 黄绿波形，256 段独立频谱沿垂直轴排列，整体顺时针旋转 270°，左右展开尖峰，快速收放，灵敏度可调；中低频适当衰减并用保留动态余量的曲线控制高度，避免持续顶满；设置面板不再显示频谱柱图。关闭音乐律动时隐藏中央波形。极光流带通过低频增强起伏，中高频驱动细纹与亮点，整体能量及鼓点增强亮度和扫光。
 
 音频 Tap 不改变默认输出设备，不静音播放器，不使用麦克风，不保存或上传 PCM。切换输出设备或采样格式时会重建采集。macOS 13–14.1、Android 8–9、iOS 16–26 和 Windows 目前只播放基础动画。
 
@@ -77,7 +80,7 @@ bash android/scripts/build.sh
 
 脚本在英文临时目录构建，输出 Debug 与开发测试 Release APK 到 `dist/android/`。两者使用开发密钥；Release 不是商店发布签名。已有 Gradle 缓存可通过 `GRADLE_OPTS=-Dorg.gradle.offline=true` 限制为离线构建。
 
-### Windows ARM64
+### Windows ARM64 / x86
 
 macOS 使用现有工具链交叉编译应用与安装程序：
 
@@ -86,13 +89,16 @@ source build/toolchains/toolchain-paths.env
 python3 windows/scripts/build-cross.py
 ```
 
-运行 `dist/windows/光影动效-Windows-arm64-安装包.exe` 安装，或直接运行同目录应用 EXE。安装程序写入当前用户的 `LocalAppData/Programs/Luma`，创建开始菜单快捷方式并登记卸载入口。
+分别运行 `dist/windows/光影动效-Windows-arm64-安装包.exe` 或 `dist/windows/光影动效-Windows-x86-安装包.exe` 安装，也可以直接运行同架构的应用 EXE。安装程序写入当前用户的 `LocalAppData/Programs/Luma`，创建开始菜单快捷方式并登记卸载入口；两种架构共用安装位置，后安装的版本会覆盖前一个。
 
 Windows 原生构建目前只生成应用：
 
 ```powershell
 cmake -S windows -B build/windows -A ARM64
 cmake --build build/windows --config Release
+# 32 位 x86：使用单独的构建目录
+cmake -S windows -B build/windows-x86 -A Win32
+cmake --build build/windows-x86 --config Release
 ```
 
 ### iOS 真机
@@ -122,7 +128,7 @@ ditto -c -k --keepParent apple/build/Luma-iOS-unsigned.xcarchive \
 TEAM_ID='你的 Team ID' bash apple/scripts/export-ios-device.sh
 ```
 
-成功时输出 `dist/ios/光影动效-iOS-arm64-development.ipa`。当前已用原 Personal Team 完成签名，修复 Scene 生命周期导致的启动退出。安装后在左下角设置中点击“音乐律动”波形图标，允许系统屏幕共享，播放音乐后返回应用；灵敏度为 0.5–2.5，面板保留原 32 段频谱。未保存或上传音视频，不采麦克风。受保护内容可能不给出有效音频。待签名归档不能作为可安装 IPA 使用。
+成功时输出 `dist/ios/光影动效-iOS-arm64-development.ipa`。当前已用原 Personal Team 完成签名，修复 Scene 生命周期导致的启动退出。安装后在左下角设置中点击播放图标，允许系统屏幕共享，播放音乐后返回应用；灵敏度为 0.5–2.5，设置面板不显示频谱柱图。未保存或上传音视频，不采麦克风。受保护内容可能不给出有效音频。待签名归档不能作为可安装 IPA 使用。
 
 ### 批量构建与交付
 
@@ -143,10 +149,11 @@ python3 scripts/package-deliverables.py --platform macos --output-dir '/指定�
 mkdir -p /private/tmp/luma-icon
 swift scripts/generate-app-icon.swift \
   /private/tmp/luma-icon/app-icon-final.png \
-  /private/tmp/luma-icon/app-icon-foreground.png
+  /private/tmp/luma-icon/app-icon-foreground.png \
+  /private/tmp/luma-icon/app-icon-ios.png
 ```
 
-脚本输出 1024×1024 完整图标和 Android 透明前景。重新绘制后，需要复制并缩放到以下目录，再打包和重建应用；仅修改绘制脚本不会更新现有资源。
+脚本输出圆角完整图标、Android 透明前景和 iOS 专用的不透明方形图标。iOS 圆角由系统裁切；将 `app-icon-ios.png` 放入 iOS 资源目录，其他平台使用对应的圆角完整图标或透明前景。重新绘制后，需要复制并缩放到以下目录，再打包和重建应用；仅修改绘制脚本不会更新现有资源。
 
 | 平台 | 资源 | 尺寸与配置 |
 | --- | --- | --- |

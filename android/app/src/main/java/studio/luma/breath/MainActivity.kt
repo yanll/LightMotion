@@ -28,12 +28,23 @@ class MainActivity : Activity() {
     private var settingsPopup: PopupWindow? = null
     private lateinit var audioButton: ImageButton
     private var audioMessage = "点击音乐律动图标启用系统音频"
-    private var spectrumMeter: SpectrumMeterView? = null
     private var sensitivityControl: SeekBar? = null
-    private var spectrumValues = FloatArray(32)
     private var audioSource: AudioSignalSource? = null
     private var projection: MediaProjection? = null
     private var permissionFlowPending = false
+    private val settingsHandler = Handler(Looper.getMainLooper())
+    private var settingsPanel: View? = null
+    private var pointerInSettings = false
+    private var mouseUsedForSettings = false
+    private var adjustingSlider = false
+    private val hideSettings = object : Runnable {
+        override fun run() {
+            if (pointerInSettings || settingsPopup?.isShowing != true) return
+            if (adjustingSlider || permissionFlowPending || settingsPanel?.hasWindowFocus() == false) {
+                settingsHandler.postDelayed(this,2000)
+            } else settingsPopup?.dismiss()
+        }
+    }
     private val cyan = Color.rgb(153,237,240)
     private fun dp(n:Int) = (n*resources.displayMetrics.density).toInt()
 
@@ -56,18 +67,24 @@ class MainActivity : Activity() {
         surfaceView.holder.addCallback(renderer)
 
         settingsButton = ImageButton(this).apply {
-            setImageResource(android.R.drawable.ic_menu_preferences)
+            setImageResource(R.drawable.ic_more)
             imageTintList = android.content.res.ColorStateList.valueOf(Color.WHITE)
             background = ColorDrawable(Color.TRANSPARENT)
             contentDescription = "设置"
             setOnClickListener { toggleSettings() }
+            setOnHoverListener { _, event ->
+                mouseUsedForSettings = true
+                if (event.actionMasked == MotionEvent.ACTION_HOVER_ENTER) settingsHandler.removeCallbacks(hideSettings)
+                if (event.actionMasked == MotionEvent.ACTION_HOVER_EXIT) scheduleSettingsHide()
+                false
+            }
         }
         root.addView(settingsButton, FrameLayout.LayoutParams(dp(48),dp(48),Gravity.BOTTOM or Gravity.START).apply {
             leftMargin = dp(16); bottomMargin = dp(16)
         })
 
         audioButton = ImageButton(this).apply {
-            setImageResource(R.drawable.ic_music_reactive)
+            setImageResource(R.drawable.ic_play)
             background = android.graphics.drawable.GradientDrawable().apply {
                 shape = android.graphics.drawable.GradientDrawable.OVAL
                 setColor(Color.TRANSPARENT)
@@ -88,15 +105,22 @@ class MainActivity : Activity() {
 
     private fun toggleSettings() {
         settingsPopup?.let { if (it.isShowing) { it.dismiss(); return } }
-        val panel = LinearLayout(this).apply {
+        val panel = HoverSettingsLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16),dp(14),dp(16),dp(14))
             background = ColorDrawable(Color.argb(128,12,15,22))
+            onHoverChanged = { inside ->
+                mouseUsedForSettings = true
+                pointerInSettings = inside
+                settingsHandler.removeCallbacks(hideSettings)
+                if (!inside) scheduleSettingsHide()
+            }
+            onTouchStarted = { fromMouse ->
+                if (!fromMouse) { mouseUsedForSettings = false;pointerInSettings = false }
+                settingsHandler.removeCallbacks(hideSettings)
+            }
         }
-        panel.addView(TextView(this).apply {
-            text = "设置"; textSize = 15f; setTextColor(Color.WHITE)
-            typeface = Typeface.create("sans-serif-medium",Typeface.NORMAL)
-        }, LinearLayout.LayoutParams(-1,-2).apply { bottomMargin = dp(10) })
+        settingsPanel = panel
         val picker = Spinner(this).apply {
             contentDescription = "光影特效"
             adapter = ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,EffectCatalog.all.map { it.name })
@@ -116,23 +140,25 @@ class MainActivity : Activity() {
         }
         (audioButton.parent as? ViewGroup)?.removeView(audioButton)
         val audioControl = LinearLayout(this).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            addView(TextView(this@MainActivity).apply { text = "音乐律动"; setTextColor(Color.WHITE) }, LinearLayout.LayoutParams(0,-2,1f))
-            addView(audioButton, LinearLayout.LayoutParams(dp(48),dp(48)))
+            gravity = Gravity.CENTER
+            addView(audioButton, LinearLayout.LayoutParams(dp(64),dp(64)))
         }
-        panel.addView(TextView(this).apply { text="光强"; textSize=12f; setTextColor(Color.WHITE) })
+        val intensityValue = valueHeading(panel,"光强",renderer.intensity)
         panel.addView(SeekBar(this).apply {
             max = 150; progress = ((renderer.intensity-0.3f)*100).toInt()
             contentDescription = "光强"
             progressTintList = android.content.res.ColorStateList.valueOf(cyan)
             thumbTintList = android.content.res.ColorStateList.valueOf(cyan)
             setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(s:SeekBar?,p:Int,user:Boolean) { renderer.updateIntensity(0.3f+p/100f) }
-                override fun onStartTrackingTouch(s:SeekBar?) {}
-                override fun onStopTrackingTouch(s:SeekBar?) {}
+                override fun onProgressChanged(s:SeekBar?,p:Int,user:Boolean) {
+                    renderer.updateIntensity(0.3f+p/100f)
+                    intensityValue.text = formatValue(renderer.intensity)
+                }
+                override fun onStartTrackingTouch(s:SeekBar?) { adjustingSlider = true;settingsHandler.removeCallbacks(hideSettings) }
+                override fun onStopTrackingTouch(s:SeekBar?) { adjustingSlider = false;if (!pointerInSettings) scheduleSettingsHide() }
             })
         },LinearLayout.LayoutParams(-1,dp(40)))
-        panel.addView(TextView(this).apply { text="灵敏度"; textSize=12f; setTextColor(Color.WHITE) })
+        val sensitivityValue = valueHeading(panel,"灵敏度",renderer.audioSensitivity)
         panel.addView(SeekBar(this).apply {
             max = 200; progress = ((renderer.audioSensitivity-0.5f)*100).toInt()
             contentDescription = "灵敏度"
@@ -141,23 +167,43 @@ class MainActivity : Activity() {
             progressTintList = android.content.res.ColorStateList.valueOf(cyan)
             thumbTintList = android.content.res.ColorStateList.valueOf(cyan)
             setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(s:SeekBar?,p:Int,user:Boolean) { renderer.updateSensitivity(0.5f+p/100f) }
-                override fun onStartTrackingTouch(s:SeekBar?) {}
-                override fun onStopTrackingTouch(s:SeekBar?) {}
+                override fun onProgressChanged(s:SeekBar?,p:Int,user:Boolean) {
+                    renderer.updateSensitivity(0.5f+p/100f)
+                    sensitivityValue.text = formatValue(renderer.audioSensitivity)
+                }
+                override fun onStartTrackingTouch(s:SeekBar?) { adjustingSlider = true;settingsHandler.removeCallbacks(hideSettings) }
+                override fun onStopTrackingTouch(s:SeekBar?) { adjustingSlider = false;if (!pointerInSettings) scheduleSettingsHide() }
             })
         },LinearLayout.LayoutParams(-1,dp(40)))
-        panel.addView(audioControl,LinearLayout.LayoutParams(-1,dp(48)))
+        panel.addView(audioControl,LinearLayout.LayoutParams(-1,dp(64)))
         panel.addView(backgroundControl,LinearLayout.LayoutParams(-1,dp(44)))
-        panel.addView(SpectrumMeterView(this).apply {
-            values = spectrumValues.copyOf(); spectrumMeter = this
-        },LinearLayout.LayoutParams(-1,dp(22)))
         settingsPopup = PopupWindow(panel,dp(300),WindowManager.LayoutParams.WRAP_CONTENT,true).apply {
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
             isOutsideTouchable = true
             elevation = dp(8).toFloat()
-            setOnDismissListener { settingsPopup = null; spectrumMeter = null; sensitivityControl = null }
+            setOnDismissListener {
+                settingsHandler.removeCallbacks(hideSettings)
+                settingsPopup = null;settingsPanel = null;pointerInSettings = false;adjustingSlider = false
+                sensitivityControl = null
+            }
             showAtLocation(root,Gravity.BOTTOM or Gravity.START,dp(16),dp(72))
         }
+    }
+
+    private fun scheduleSettingsHide() {
+        settingsHandler.removeCallbacks(hideSettings)
+        if (mouseUsedForSettings && settingsPopup?.isShowing == true) settingsHandler.postDelayed(hideSettings,2000)
+    }
+    private fun formatValue(value:Float) = String.format(java.util.Locale.US,"%.2f",value)
+    private fun valueHeading(panel:LinearLayout,title:String,value:Float):TextView {
+        val row = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        row.addView(TextView(this).apply { text=title;textSize=12f;setTextColor(Color.WHITE) },LinearLayout.LayoutParams(0,-2,1f))
+        val number = TextView(this).apply {
+            text=formatValue(value);textSize=12f;setTextColor(Color.WHITE);typeface=Typeface.MONOSPACE
+        }
+        row.addView(number)
+        panel.addView(row,LinearLayout.LayoutParams(-1,-2))
+        return number
     }
 
     private fun requestAudioCapture() {
@@ -211,8 +257,6 @@ class MainActivity : Activity() {
                 source.start(
                     onFeatures = { features -> if (audioSource === source) {
                         renderer.submitAudio(features)
-                        spectrumValues = features.spectrum.copyOf()
-                        spectrumMeter?.values = spectrumValues
                     } },
                     onState = { active, message ->
                         if (audioSource === source) {
@@ -265,6 +309,7 @@ class MainActivity : Activity() {
         audioMessage = message
         audioButton.isEnabled = !pending && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
         audioButton.isSelected = enabled
+        audioButton.setImageResource(if (enabled) R.drawable.ic_stop else R.drawable.ic_play)
         audioButton.alpha = if (audioButton.isEnabled) 1f else 0.4f
         audioButton.imageTintList = android.content.res.ColorStateList.valueOf(if (enabled) cyan else Color.WHITE)
         (audioButton.background as android.graphics.drawable.GradientDrawable).setColor(
@@ -277,13 +322,12 @@ class MainActivity : Activity() {
         }
         sensitivityControl?.isEnabled = enabled
         audioButton.contentDescription = "${audioButton.contentDescription}，$message"
-        if (!enabled) { spectrumValues.fill(0f); spectrumMeter?.values = spectrumValues }
     }
 
     override fun onResume() { super.onResume(); if (::renderer.isInitialized) renderer.setActive(true) }
     override fun onPause() { if (::renderer.isInitialized) renderer.setActive(false); super.onPause() }
     override fun onSaveInstanceState(out:Bundle) { renderer.save(out); super.onSaveInstanceState(out) }
-    override fun onDestroy() { settingsPopup?.dismiss(); if (::renderer.isInitialized) { stopAudioCapture("音频律动已关闭"); renderer.close() }; super.onDestroy() }
+    override fun onDestroy() { settingsHandler.removeCallbacks(hideSettings);settingsPopup?.dismiss(); if (::renderer.isInitialized) { stopAudioCapture("音频律动已关闭"); renderer.close() }; super.onDestroy() }
 
     private companion object {
         const val REQUEST_RECORD_AUDIO = 501
@@ -291,18 +335,19 @@ class MainActivity : Activity() {
     }
 }
 
-/** Original 32-band panel meter; independent from the fine center waveform. */
-private class SpectrumMeterView(context: android.content.Context) : View(context) {
-    var values = FloatArray(32)
-        set(value) { field = value; invalidate() }
-    private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
-    override fun onDraw(canvas: android.graphics.Canvas) {
-        val cell = width/32f
-        for (index in 0 until 32) {
-            val value = values[index].coerceIn(0f,1f)
-            val barHeight = maxOf(2f*resources.displayMetrics.density, value*height)
-            paint.color = Color.HSVToColor(((0.35f+value*0.65f)*255).toInt(),floatArrayOf((0.48f+index/100f)*360,0.64f,0.94f))
-            canvas.drawRoundRect(index*cell,(height-barHeight)/2,index*cell+maxOf(1f,cell-1.2f*resources.displayMetrics.density),(height+barHeight)/2,0.8f,0.8f,paint)
+/** Track the whole panel, including its child controls, as one hover region. */
+private class HoverSettingsLayout(context:android.content.Context):LinearLayout(context) {
+    var onHoverChanged:((Boolean)->Unit)? = null
+    var onTouchStarted:((Boolean)->Unit)? = null
+    override fun dispatchHoverEvent(event:MotionEvent):Boolean {
+        when(event.actionMasked) {
+            MotionEvent.ACTION_HOVER_ENTER,MotionEvent.ACTION_HOVER_MOVE -> onHoverChanged?.invoke(true)
+            MotionEvent.ACTION_HOVER_EXIT -> onHoverChanged?.invoke(false)
         }
+        return super.dispatchHoverEvent(event)
+    }
+    override fun dispatchTouchEvent(event:MotionEvent):Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) onTouchStarted?.invoke(event.isFromSource(InputDevice.SOURCE_MOUSE))
+        return super.dispatchTouchEvent(event)
     }
 }

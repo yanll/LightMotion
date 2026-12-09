@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 project(Luma LANGUAGES CXX)
 if(NOT WIN32)
- message(FATAL_ERROR "Use a Windows ARM64 toolchain, or scripts/build-cross.py on macOS")
+ message(FATAL_ERROR "Use a Windows toolchain, or scripts/build-cross.py on macOS")
 endif()
 enable_language(RC)
 add_executable(Luma WIN32 src/main.cpp src/rendering/D3D12Renderer.cpp resources/app.rc)
