@@ -65,7 +65,7 @@ hlsl_sources = []
 for effect in effects:
     body = '#define FX_CENTER_SPECTRUM ' + ('1' if effect.get('centerSpectrum', False) else '0') + '\n' + common + '\n' + spectrum_common + '\n' + (ROOT / f"design/effects/{effect['id']}.shader").read_text()
     beam_boost = '1.0' if effect['id'] in ('halo-3d', 'cyber') else '0.0'
-    beam_overlay = effect['id'] != 'aurora'
+    beam_overlay = True
     layout = ''' float2 effectPixel=FX_PIXEL;
  float2 effectSize=FX_SIZE;
 '''

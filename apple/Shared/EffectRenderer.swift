@@ -94,11 +94,16 @@ final class EffectRenderer: NSObject, MTKViewDelegate {
         view.colorPixelFormat = .bgra8Unorm
         view.autoResizeDrawable = true
         view.framebufferOnly = true
+        // During live resize/rotation the previous drawable is shown until a new one is drawn; fill, never stretch.
+        #if os(macOS)
+        view.layerContentsPlacement = .scaleProportionallyToFill
+        #else
+        view.contentMode = .scaleAspectFill
+        #endif
         self.effect = effect
         self.pipelineStore = EffectPipelineStore(device: device, pixelFormat: view.colorPixelFormat)
         self.pipeline = try pipelineStore.initialPipeline(for: effect)
         super.init()
-        backgroundEnabled = effect.id != "aurora"
         view.delegate = self
         view.enableSetNeedsDisplay = false
         view.preferredFramesPerSecond = 120
@@ -113,10 +118,8 @@ final class EffectRenderer: NSObject, MTKViewDelegate {
             switch result {
             case .success(let pipeline):
                 self.pipeline = pipeline
-                let previousEffect = self.effect.id
                 self.effect = effect
-                if effect.id == "aurora" { self.backgroundEnabled = false }
-                else if previousEffect == "aurora" || effect.id == "cyber" { self.backgroundEnabled = true }
+                if effect.id == "cyber" { self.backgroundEnabled = true }
                 self.audioReleaseSpeed = SIMD4(repeating: 3)
                 for i in self.ringDynamics.indices { self.ringDynamics[i] = RingLightDynamics() }
                 self.elapsed = 0

@@ -10,6 +10,7 @@ final class EffectsWindowController: NSWindowController, NSWindowDelegate {
     private let settingsPanel = HoverSettingsView()
     private var settingsHideTimer: Timer?
     private var menuTracking = false
+    private var keyMonitor: Any?
     private let intensityValue = NSTextField(labelWithString: "1.80")
     private let sensitivityValue = NSTextField(labelWithString: "1.50")
     private let backgroundCheckbox = NSButton(checkboxWithTitle: "显示背景", target: nil, action: nil)
@@ -84,6 +85,13 @@ final class EffectsWindowController: NSWindowController, NSWindowDelegate {
         effectPicker.addItems(withTitles: EffectDefinition.all.map(\.name))
         effectPicker.selectItem(at: EffectDefinition.all.firstIndex(of: renderer.effect) ?? 0)
         effectPicker.target = self; effectPicker.action = #selector(effectChanged(_:))
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            // 126 = up arrow, 125 = down arrow; an open menu keeps its own arrow navigation.
+            guard let self, event.window === self.window, !self.menuTracking,
+                  event.keyCode == 126 || event.keyCode == 125 else { return event }
+            self.stepEffect(event.keyCode == 125 ? 1 : -1)
+            return nil
+        }
         intensitySlider.target = self; intensitySlider.action = #selector(intensityChanged(_:))
         audioButton.imagePosition = .imageOnly
         audioButton.imageScaling = .scaleProportionallyDown
@@ -139,7 +147,10 @@ final class EffectsWindowController: NSWindowController, NSWindowDelegate {
 
     func present() { showWindow(nil); window?.makeKeyAndOrderFront(nil); window?.makeFirstResponder(metalView); NSApp.activate(ignoringOtherApps: true) }
     func setActive(_ active: Bool) { self.active = active; updateState() }
-    func shutdown() { cancelSettingsHide(); audio.shutdown() }
+    func shutdown() {
+        cancelSettingsHide(); audio.shutdown()
+        if let keyMonitor { NSEvent.removeMonitor(keyMonitor); self.keyMonitor = nil }
+    }
     func windowDidMiniaturize(_ notification: Notification) { setActive(false) }
     func windowDidDeminiaturize(_ notification: Notification) { setActive(true) }
     func windowDidChangeOcclusionState(_ notification: Notification) {
@@ -193,6 +204,11 @@ final class EffectsWindowController: NSWindowController, NSWindowDelegate {
     @objc private func sensitivityChanged(_ sender: NSSlider) {
         renderer.audioSensitivity = sender.floatValue
         sensitivityValue.stringValue = String(format: "%.2f", sender.doubleValue)
+    }
+    private func stepEffect(_ step: Int) {
+        let count = EffectDefinition.all.count
+        effectPicker.selectItem(at: (max(effectPicker.indexOfSelectedItem, 0) + step + count) % count)
+        effectChanged(effectPicker)
     }
     @objc private func effectChanged(_ sender: NSPopUpButton) {
         let index = sender.indexOfSelectedItem

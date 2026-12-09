@@ -40,6 +40,7 @@ struct VulkanRenderer {
     VkSurfaceTransformFlagBitsKHR surfaceTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
     float displayRotation = 0;
     bool surfaceSizeKnown = false;
+    VkExtent2D swapLogical{};
     uint32_t surfacePollFrames = 0;
     VkRenderPass pass = VK_NULL_HANDLE;
     VkPipelineLayout layout = VK_NULL_HANDLE;
@@ -165,29 +166,24 @@ struct VulkanRenderer {
         for(auto f:formats) if(f.format==VK_FORMAT_R8G8B8A8_UNORM||f.format==VK_FORMAT_B8G8R8A8_UNORM) { chosen=f;break; }
         if(chosen.format==VK_FORMAT_UNDEFINED) chosen.format=VK_FORMAT_R8G8B8A8_UNORM;
         format=chosen.format;
-        if(surfaceSizeKnown) {
-            if(!surfaceSize.width||!surfaceSize.height)return;
-            // SurfaceView can report its new size before Vulkan reports the new consumer extent.
-            if(cap.currentExtent.width!=std::numeric_limits<uint32_t>::max()&&
-                (cap.currentExtent.width!=surfaceSize.width||cap.currentExtent.height!=surfaceSize.height))return;
-        }
-        VkExtent2D surfaceExtent=cap.currentExtent;
-        if(surfaceExtent.width==std::numeric_limits<uint32_t>::max()) {
-            surfaceExtent.width=surfaceSizeKnown?surfaceSize.width:static_cast<uint32_t>(ANativeWindow_getWidth(window));
-            surfaceExtent.height=surfaceSizeKnown?surfaceSize.height:static_cast<uint32_t>(ANativeWindow_getHeight(window));
-            surfaceExtent.width=std::clamp(surfaceExtent.width,cap.minImageExtent.width,cap.maxImageExtent.width);
-            surfaceExtent.height=std::clamp(surfaceExtent.height,cap.minImageExtent.height,cap.maxImageExtent.height);
-        }
-        extent=surfaceExtent;
+        // SurfaceHolder's size is authoritative: Vulkan's extent and transform hint lag a rotation,
+        // and a buffer whose aspect differs from the view is stretched to fill it.
+        VkExtent2D logical=surfaceSize;
+        if(!surfaceSizeKnown){logical.width=static_cast<uint32_t>(ANativeWindow_getWidth(window));logical.height=static_cast<uint32_t>(ANativeWindow_getHeight(window));}
+        if(!logical.width||!logical.height)return;
+        // Identity buffers keep the view's orientation and the compositor rotates them, so no hint can mismatch.
+        if(cap.supportedTransforms&VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR)cap.currentTransform=VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
         const bool quarterTurn=cap.currentTransform==VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR||
             cap.currentTransform==VK_SURFACE_TRANSFORM_ROTATE_270_BIT_KHR;
-        if(quarterTurn)std::swap(extent.width,extent.height);
-        if(!extent.width||!extent.height) return;
+        extent=quarterTurn?VkExtent2D{logical.height,logical.width}:logical;
+        const float fit=std::min({1.0f,float(cap.maxImageExtent.width)/extent.width,float(cap.maxImageExtent.height)/extent.height});
+        extent={std::max(1u,uint32_t(extent.width*fit)),std::max(1u,uint32_t(extent.height*fit))};
         uint32_t imageCount=std::max(2u,cap.minImageCount);if(cap.maxImageCount)imageCount=std::min(imageCount,cap.maxImageCount);
         VkCompositeAlphaFlagBitsKHR alpha=VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
         for(auto option:{VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR,VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR,VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR,VK_COMPOSITE_ALPHA_POST_MULTIPLIED_BIT_KHR}) if(cap.supportedCompositeAlpha&option){alpha=option;break;}
         VkSwapchainCreateInfoKHR ci{VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR};ci.surface=surface;ci.minImageCount=imageCount;ci.imageFormat=format;ci.imageColorSpace=chosen.colorSpace;ci.imageExtent=extent;ci.imageArrayLayers=1;ci.imageUsage=VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;ci.imageSharingMode=VK_SHARING_MODE_EXCLUSIVE;ci.preTransform=cap.currentTransform;ci.compositeAlpha=alpha;ci.presentMode=VK_PRESENT_MODE_FIFO_KHR;ci.clipped=VK_TRUE;
         check(vkCreateSwapchainKHR(device,&ci,nullptr,&swapchain),"Swapchain");
+        swapLogical=logical;
         surfaceTransform=cap.currentTransform;
         displayRotation=surfaceTransform==VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR?1.0f:
             surfaceTransform==VK_SURFACE_TRANSFORM_ROTATE_180_BIT_KHR?2.0f:
@@ -242,12 +238,11 @@ struct VulkanRenderer {
     void setSurfaceSize(uint32_t width,uint32_t height) {surfaceSize={width,height};surfaceSizeKnown=true;resize();}
     void refreshSurface() {
         VkSurfaceCapabilitiesKHR cap{};check(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(gpu,surface,&cap),"Surface capabilities");
-        const bool quarterTurn=surfaceTransform==VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR||
-            surfaceTransform==VK_SURFACE_TRANSFORM_ROTATE_270_BIT_KHR;
-        if(cap.currentTransform!=surfaceTransform||
-           (cap.currentExtent.width!=std::numeric_limits<uint32_t>::max()&&
-            (cap.currentExtent.width!=(quarterTurn?extent.height:extent.width)||
-             cap.currentExtent.height!=(quarterTurn?extent.width:extent.height))))resize();
+        VkExtent2D logical=surfaceSize;
+        if(!surfaceSizeKnown){logical.width=static_cast<uint32_t>(ANativeWindow_getWidth(window));logical.height=static_cast<uint32_t>(ANativeWindow_getHeight(window));}
+        // With identity buffers a rotation hint alone (and the SUBOPTIMAL it causes) needs no rebuild.
+        const bool transformChanged=!(cap.supportedTransforms&VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR)&&cap.currentTransform!=surfaceTransform;
+        if(transformChanged||logical.width!=swapLogical.width||logical.height!=swapLogical.height)resize();
     }
     bool draw(float time,float intensity,size_t effectIndex,const float* audio,const float* motion,bool backgroundEnabled,const float* spectrum) {
         if(!swapchain){createSwapchain();if(!swapchain)return true;}

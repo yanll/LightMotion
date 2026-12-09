@@ -1,5 +1,6 @@
 import UIKit
 import MetalKit
+import AVFoundation
 
 final class EffectsViewController: UIViewController {
     private var metalView: MTKView!
@@ -21,6 +22,21 @@ final class EffectsViewController: UIViewController {
 
     override var prefersStatusBarHidden: Bool { true }
     override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
+    override var canBecomeFirstResponder: Bool { true }
+    override var keyCommands: [UIKeyCommand]? {
+        [UIKeyCommand.inputUpArrow, UIKeyCommand.inputDownArrow].map { input in
+            let command = UIKeyCommand(input: input, modifierFlags: [], action: #selector(stepEffect(_:)))
+            command.wantsPriorityOverSystemBehavior = true
+            return command
+        }
+    }
+    override func viewDidAppear(_ animated: Bool) { super.viewDidAppear(animated); becomeFirstResponder() }
+    @objc private func stepEffect(_ command: UIKeyCommand) {
+        let count = EffectDefinition.all.count
+        let step = command.input == UIKeyCommand.inputDownArrow ? 1 : count - 1
+        effectPicker.selectedSegmentIndex = (max(effectPicker.selectedSegmentIndex, 0) + step) % count
+        effectChanged()
+    }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -38,8 +54,12 @@ final class EffectsViewController: UIViewController {
         metalView.preferredFramesPerSecond = UIScreen.main.maximumFramesPerSecond
         configureSettings()
         updateState()
+        // The default soloAmbient session interrupts other apps' music when it activates; this app only listens.
+        try? AVAudioSession.sharedInstance().setCategory(.ambient)
         NotificationCenter.default.addObserver(self, selector: #selector(background), name: UIApplication.didEnterBackgroundNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(foreground), name: UIApplication.willEnterForegroundNotification, object: nil)
+        // The screen-sharing picker can return without a foreground notification; becoming active always follows it.
+        NotificationCenter.default.addObserver(self, selector: #selector(foreground), name: UIApplication.didBecomeActiveNotification, object: nil)
     }
 
     private func configureSettings() {

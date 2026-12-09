@@ -49,10 +49,8 @@ static void drawAudioButton(const DRAWITEMSTRUCT* item){
 }
 
 static void selectEffect(size_t index){
-    try { if(renderer)renderer->selectEffect(index);const bool previousAurora=std::strcmp(kEffects[selectedEffect].id,"aurora")==0;selectedEffect=index;elapsed=0;dirty=true;
-        const char* effect=kEffects[index].id;
-        if(std::strcmp(effect,"aurora")==0)backgroundEnabled=false;
-        else if(previousAurora||std::strcmp(effect,"cyber")==0)backgroundEnabled=true;
+    try { if(renderer)renderer->selectEffect(index);selectedEffect=index;elapsed=0;dirty=true;
+        if(std::strcmp(kEffects[index].id,"cyber")==0)backgroundEnabled=true;
         SendMessageW(backgroundCheckbox,BM_SETCHECK,backgroundEnabled?BST_CHECKED:BST_UNCHECKED,0);
     }
     catch(const std::exception& error){if(effectPicker)SendMessageW(effectPicker,CB_SETCURSEL,selectedEffect,0);MessageBoxA(mainWindow,error.what(),"Effect error",MB_ICONERROR);}
@@ -205,13 +203,20 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                 // Preserve native Windows window commands even while a child control has focus.
                 if(message.message==WM_SYSKEYDOWN&&message.wParam==VK_F4){SendMessageW(mainWindow,WM_SYSCOMMAND,SC_CLOSE,0);continue;}
                 if(message.message==WM_SYSKEYDOWN&&message.wParam==VK_SPACE){SendMessageW(mainWindow,WM_SYSCOMMAND,SC_KEYMENU,L' ');continue;}
+                // Arrow keys inside the settings panel keep adjusting its controls.
+                if(message.message==WM_KEYDOWN&&(message.wParam==VK_UP||message.wParam==VK_DOWN)&&!IsChild(settingsPanel,GetFocus())){
+                    const size_t count=kEffects.size(),next=(selectedEffect+(message.wParam==VK_DOWN?1:count-1))%count;
+                    SendMessageW(effectPicker,CB_SETCURSEL,next,0);selectEffect(next);continue;
+                }
                 TranslateMessage(&message);DispatchMessageW(&message);
             }
             if(!running)break;
             bool captureFailed=audioCapture.failed();
             if(captureFailed!=lastCaptureFailed){lastCaptureFailed=captureFailed;InvalidateRect(audioButton,nullptr,FALSE);SetWindowTextW(audioButton,captureFailed?L"音频设备不可用，正在重试":L"音乐律动");}
             if(!IsIconic(mainWindow)){
-                {HANDLE ready=gpu.frameReady();if(MsgWaitForMultipleObjectsEx(1,&ready,100,QS_ALLINPUT,MWMO_INPUTAVAILABLE)==WAIT_OBJECT_0+1)continue;}
+                // Every pump is followed by a frame; skipping frames whenever input is queued starves
+                // rendering while the window is inactive.
+                WaitForSingleObjectEx(gpu.frameReady(),20,FALSE);
                 drawFrame();
             }else{MsgWaitForMultipleObjectsEx(0,nullptr,INFINITE,QS_ALLINPUT,MWMO_INPUTAVAILABLE);previousFrame=std::chrono::steady_clock::now();}
         }

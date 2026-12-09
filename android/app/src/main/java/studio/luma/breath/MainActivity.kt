@@ -327,6 +327,17 @@ class MainActivity : Activity() {
         audioButton.contentDescription = "${audioButton.contentDescription}，$message"
     }
 
+    override fun onKeyDown(keyCode:Int,event:KeyEvent):Boolean {
+        val step = when (keyCode) {
+            KeyEvent.KEYCODE_DPAD_UP -> -1
+            KeyEvent.KEYCODE_DPAD_DOWN -> 1
+            else -> return super.onKeyDown(keyCode,event)
+        }
+        val count = EffectCatalog.all.size
+        renderer.selectEffect((renderer.effectIndex+step+count)%count)
+        return true
+    }
+
     override fun onResume() { super.onResume(); if (::renderer.isInitialized) renderer.setActive(true) }
     override fun onPause() { if (::renderer.isInitialized) renderer.setActive(false); super.onPause() }
     override fun onSaveInstanceState(out:Bundle) { renderer.save(out); super.onSaveInstanceState(out) }

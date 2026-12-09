@@ -66,11 +66,8 @@ class VulkanSurfaceRenderer(
     fun selectEffect(index: Int) {
         require(index in EffectCatalog.all.indices)
         if (index == effectIndex) return
-        val previousEffect = EffectCatalog.all[effectIndex].id
         effectIndex = index; elapsed = 0.0; lastFrame = 0
-        val effect = EffectCatalog.all[index].id
-        if (effect == "aurora") backgroundEnabled = false
-        else if (previousEffect == "aurora" || effect == "cyber") backgroundEnabled = true
+        if (EffectCatalog.all[index].id == "cyber") backgroundEnabled = true
         audioReleaseSpeed.fill(3f)
         ringDynamics = Array(4) { RingLightDynamics() }
         redraw()

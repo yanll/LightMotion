@@ -41,25 +41,17 @@ struct D3D12Renderer::Impl {
         if(!enabled){resetAudio();return;}
         dt=clamp(dt,0,0.1f);
         const bool stale=source.timestamp==0||GetTickCount64()/1000.0-source.timestamp>0.25;
-        const bool ring=std::strcmp(kEffects[selectedEffect].id,"aurora")!=0;
         for(int i=0;i<4;i++){
-            float value=stale?0:(ring?source.rawLevels[i]:source.levels[i]);
-            float target;
-            if(ring){
-                average[i]+=(value-average[i])*(1-std::exp(-dt/0.35f));
-                float accent=std::max(0.0f,value-average[i]);
-                peak[i]=std::max(0.06f,std::max(accent,peak[i]*std::exp(-dt/0.8f)));
-                target=1.35f*(0.35f*gain(value,sensitivity)+0.65f*gain(accent/(0.06f+peak[i]),sensitivity));
-                if(target>=audioLevels[i]){releaseSpeed[i]=3;float attack=0.016f-0.008f*clamp(target/1.35f,0,1);audioLevels[i]+=(target-audioLevels[i])*(1-std::exp(-dt/attack));}
-                else{float step=releaseSpeed[i]*dt+22.5f*dt*dt;releaseSpeed[i]+=45*dt;audioLevels[i]=std::max(target,audioLevels[i]-step);}
-            }else{target=std::min(1.35f,value*sensitivity);releaseSpeed[i]=3;audioLevels[i]+=(target-audioLevels[i])*(1-std::exp(-dt/0.028f));}
+            float value=stale?0:source.rawLevels[i];
+            average[i]+=(value-average[i])*(1-std::exp(-dt/0.35f));
+            float accent=std::max(0.0f,value-average[i]);
+            peak[i]=std::max(0.06f,std::max(accent,peak[i]*std::exp(-dt/0.8f)));
+            float target=1.35f*(0.35f*gain(value,sensitivity)+0.65f*gain(accent/(0.06f+peak[i]),sensitivity));
+            if(target>=audioLevels[i]){releaseSpeed[i]=3;float attack=0.016f-0.008f*clamp(target/1.35f,0,1);audioLevels[i]+=(target-audioLevels[i])*(1-std::exp(-dt/attack));}
+            else{float step=releaseSpeed[i]*dt+22.5f*dt*dt;releaseSpeed[i]+=45*dt;audioLevels[i]=std::max(target,audioLevels[i]-step);}
         }
-        beat=stale?beat*std::exp(-dt/0.13f):(ring?gain(source.beat,sensitivity):std::min(1.0f,source.beat*sensitivity));
-        for(int i=0;i<32;i++){
-            float value=stale?0:source.spectrum[i];
-            if(ring)spectrum[i]=value;
-            else spectrum[i]+=(std::min(1.25f,value*sensitivity)-spectrum[i])*(1-std::exp(-dt/0.028f));
-        }
+        beat=stale?beat*std::exp(-dt/0.13f):gain(source.beat,sensitivity);
+        for(int i=0;i<32;i++)spectrum[i]=stale?0:source.spectrum[i];
         for(int i=0;i<256;i++){
             float target=stale?0:gain(source.detailedSpectrum[i],sensitivity);
             float tau=target>spectrum[32+i]?0.008f:0.045f;
@@ -88,7 +80,7 @@ public:
         }
         if(!device)throw std::runtime_error("No hardware Direct3D 12 GPU available");
         D3D12_COMMAND_QUEUE_DESC qc{};qc.Type=D3D12_COMMAND_LIST_TYPE_DIRECT;check(device->CreateCommandQueue(&qc,IID_PPV_ARGS(&queue)),"Command queue");
-        DXGI_SWAP_CHAIN_DESC1 sc{};sc.Width=width;sc.Height=height;sc.Format=DXGI_FORMAT_R8G8B8A8_UNORM;sc.SampleDesc.Count=1;sc.BufferUsage=DXGI_USAGE_RENDER_TARGET_OUTPUT;sc.BufferCount=2;sc.SwapEffect=DXGI_SWAP_EFFECT_FLIP_DISCARD;sc.Flags=DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
+        DXGI_SWAP_CHAIN_DESC1 sc{};sc.Width=width;sc.Height=height;sc.Format=DXGI_FORMAT_R8G8B8A8_UNORM;sc.SampleDesc.Count=1;sc.BufferUsage=DXGI_USAGE_RENDER_TARGET_OUTPUT;sc.BufferCount=2;sc.SwapEffect=DXGI_SWAP_EFFECT_FLIP_DISCARD;sc.Scaling=DXGI_SCALING_NONE;sc.Flags=DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
         ComPtr<IDXGISwapChain1> chain;check(factory->CreateSwapChainForHwnd(queue.Get(),hwnd,&sc,nullptr,nullptr,&chain),"Swapchain");check(chain.As(&swap),"Swapchain interface");factory->MakeWindowAssociation(hwnd,DXGI_MWA_NO_ALT_ENTER);
         check(swap->SetMaximumFrameLatency(1),"Frame latency");latency=swap->GetFrameLatencyWaitableObject();
         D3D12_DESCRIPTOR_HEAP_DESC heap{};heap.Type=D3D12_DESCRIPTOR_HEAP_TYPE_RTV;heap.NumDescriptors=2;check(device->CreateDescriptorHeap(&heap,IID_PPV_ARGS(&rtvHeap)),"RTV heap");stride=device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);targets();
