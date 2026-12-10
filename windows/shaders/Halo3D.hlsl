@@ -1,7 +1,4 @@
-
-// Spectrum visual positioning: top edge at 20% from screen top (Y-down coordinate system)
-#define SPECTRUM_CENTER_Y (0.20*size.y+0.075*min(size.x,size.y))
-#define SPECTRUM_Y_COORD p.y
+#define FX_PIXEL_Y_DOWN 1
 cbuffer Params : register(b0) { float2 resolution; float time; float intensity; float4 audio; float4 motion; float4 background; };
 StructuredBuffer<uint> bgPixels : register(t0);
 StructuredBuffer<float> spectrum : register(t1);
@@ -125,9 +122,9 @@ float3 fxFinish(float3 light) {
 }
 
 // Fine waveform: 256 FFT bands, drawn as a continuous contour.
-// Visual positioning: top edge at 20% from screen top.
+// Frequency runs from bottom to top in the returned coordinate space.
 float2 fxSpectrumPosition(float2 pixel,float2 size) {
-    float centerY=size.y*(FX_PIXEL_Y_DOWN!=0?0.275:0.725);
+    float centerY=size.y*(FX_PIXEL_Y_DOWN!=0?0.30:0.70);
     float2 p=(pixel-float2(size.x*0.5,centerY))/min(size.x,size.y);
     return float2(FX_PIXEL_Y_DOWN!=0?-p.y:p.y,p.x);
 }

@@ -1,7 +1,6 @@
 #version 450
 #define FX_PIXEL_Y_DOWN 0
 layout(push_constant) uniform Params { vec2 resolution; float time; float intensity; vec4 audio; vec4 motion; vec4 background; } u;
-layout(push_constant) uniform Params { vec2 resolution; float time; float intensity; vec4 audio; vec4 motion; vec4 background; } u;
 layout(set=0,binding=0,std430) readonly buffer BackgroundPixels { uint bgPixels[]; };
 layout(set=0,binding=1,std430) readonly buffer SpectrumValues { float spectrum[]; };
 layout(location=0) out vec4 outColor;
@@ -120,9 +119,9 @@ vec3 fxFinish(vec3 light) {
 }
 
 // Fine waveform: 256 FFT bands, drawn as a continuous contour.
-// Visual positioning: top edge at 20% from screen top.
+// Frequency runs from bottom to top in the returned coordinate space.
 vec2 fxSpectrumPosition(vec2 pixel,vec2 size) {
-    float centerY=size.y*(FX_PIXEL_Y_DOWN!=0?0.275:0.725);
+    float centerY=size.y*(FX_PIXEL_Y_DOWN!=0?0.30:0.70);
     vec2 p=(pixel-vec2(size.x*0.5,centerY))/min(size.x,size.y);
     return vec2(FX_PIXEL_Y_DOWN!=0?-p.y:p.y,p.x);
 }
