@@ -40,7 +40,10 @@ vertex VertexOut effectVertex(uint id [[vertex_id]]) {
  VertexOut o; o.position=float4(positions[id],0,1); return o;
 }
 '''
-hlsl_header = '''#define FX_PIXEL_Y_DOWN 1
+hlsl_header = '''
+// Spectrum visual positioning: top edge at 20% from screen top (Y-down coordinate system)
+#define SPECTRUM_CENTER_Y (0.20*size.y+0.075*min(size.x,size.y))
+#define SPECTRUM_Y_COORD p.y
 cbuffer Params : register(b0) { float2 resolution; float time; float intensity; float4 audio; float4 motion; float4 background; };
 StructuredBuffer<uint> bgPixels : register(t0);
 StructuredBuffer<float> spectrum : register(t1);
@@ -132,6 +135,7 @@ fragment float4 effectFragment(VertexOut in [[stage_in]],constant Uniforms& u [[
     glsl = (native_background + beams_common + body).replace('atan2(', 'atan(').replace('float2', 'vec2').replace('float3', 'vec3').replace('float4', 'vec4')
     emit(f"android/app/src/main/shaders/{effect['id']}.frag", '''#version 450
 #define FX_PIXEL_Y_DOWN 0
+layout(push_constant) uniform Params { vec2 resolution; float time; float intensity; vec4 audio; vec4 motion; vec4 background; } u;
 layout(push_constant) uniform Params { vec2 resolution; float time; float intensity; vec4 audio; vec4 motion; vec4 background; } u;
 layout(set=0,binding=0,std430) readonly buffer BackgroundPixels { uint bgPixels[]; };
 layout(set=0,binding=1,std430) readonly buffer SpectrumValues { float spectrum[]; };

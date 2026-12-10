@@ -121,10 +121,10 @@ float3 fxFinish(float3 light) {
     return pow(1.0-exp(-max(light,float3(0.0,0.0,0.0))),float3(0.4545,0.4545,0.4545));
 }
 
-// Fine waveform: 256 FFT bands, drawn as a continuous contour in the upper
-// part of the viewport. Frequency runs from bottom to top.
+// Fine waveform: 256 FFT bands, drawn as a continuous contour.
+// Visual positioning: top edge at 20% from screen top.
 float2 fxSpectrumPosition(float2 pixel,float2 size) {
-    float centerY=size.y*(FX_PIXEL_Y_DOWN!=0?0.30:0.70);
+    float centerY=size.y*(FX_PIXEL_Y_DOWN!=0?0.275:0.725);
     float2 p=(pixel-float2(size.x*0.5,centerY))/min(size.x,size.y);
     return float2(FX_PIXEL_Y_DOWN!=0?-p.y:p.y,p.x);
 }
