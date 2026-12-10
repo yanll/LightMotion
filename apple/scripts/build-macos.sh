@@ -25,5 +25,4 @@ touch "$APP"
 if [ "${BUILD_PKG:-0}" = 1 ]; then
  pkgbuild --component "$APP" --install-location /Applications "$ROOT/dist/macos/光影动效-macOS-arm64.pkg"
 fi
-ditto -c -k --keepParent "$APP" "$ROOT/dist/macos/光影动效-macOS-arm64.zip"
 echo "Built: $ROOT/dist/macos"
